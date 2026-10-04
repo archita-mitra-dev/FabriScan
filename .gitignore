@@ -1,0 +1,20 @@
+# Node dependencies
+node_modules/
+dist/
+*.log
+
+# Datasets and raw heavy files
+AI/dataset/
+AI/models/NEU-DET/
+AI/runs/
+*.zip
+*.tar.gz
+
+# Python cache & weights
+__pycache__/
+*.pyc
+*.pt
+
+# OS files
+.DS_Store
+Thumbs.db
