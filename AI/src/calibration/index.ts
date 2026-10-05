@@ -1,4 +1,4 @@
-import { CameraConfig } from "../types/index.js";
+import { CameraConfig, AIErrorCode } from "../types/index.js";
 
 export class CalibrationModule {
   private calibration: CameraConfig;
@@ -10,7 +10,10 @@ export class CalibrationModule {
       fps: initialCalibration?.fps || 30,
       pixelsPerMm: initialCalibration?.pixelsPerMm || 12.42,
       confidenceThreshold: initialCalibration?.confidenceThreshold || 0.40,
-      iouThreshold: initialCalibration?.iouThreshold || 0.45
+      iouThreshold: initialCalibration?.iouThreshold || 0.45,
+      lens: initialCalibration?.lens || "16mm-Industrial-LowDistortion",
+      mountInfo: initialCalibration?.mountInfo || "Overhead-Orthogonal-450mm",
+      calibrationVersion: initialCalibration?.calibrationVersion || "CALIB-v1.0"
     };
   }
 
@@ -33,7 +36,7 @@ export class CalibrationModule {
    */
   public calculatePixelsPerMm(pixelLength: number, mmLength: number): number {
     if (mmLength <= 0 || pixelLength <= 0) {
-      throw new Error("Invalid calibration dimensions");
+      throw new Error("CALIBRATION_INVALID: Pixel and millimeter reference lengths must be positive");
     }
     const k = pixelLength / mmLength;
     this.calibration.pixelsPerMm = Math.round(k * 100) / 100;
@@ -46,13 +49,33 @@ export class CalibrationModule {
     return Math.round((pixelArea / (k * k)) * 100) / 100;
   }
 
-  public validateCalibration(): { valid: boolean; reason?: string } {
-    if (this.calibration.pixelsPerMm <= 0) {
-      return { valid: false, reason: "CALIBRATION_INVALID: K <= 0" };
+  public validateCalibration(): { valid: boolean; reason?: string; errorCode?: AIErrorCode } {
+    if (this.calibration.pixelsPerMm === undefined || this.calibration.pixelsPerMm === null) {
+      return {
+        valid: false,
+        reason: "CALIBRATION_MISSING: Optical calibration constant K is missing",
+        errorCode: "CALIBRATION_MISSING"
+      };
     }
-    if (this.calibration.resolution[0] <= 0 || this.calibration.resolution[1] <= 0) {
-      return { valid: false, reason: "CALIBRATION_INVALID: Invalid camera resolution" };
+    if (this.calibration.pixelsPerMm <= 0 || isNaN(this.calibration.pixelsPerMm)) {
+      return {
+        valid: false,
+        reason: "CALIBRATION_INVALID: Calibration constant K must be strictly positive",
+        errorCode: "CALIBRATION_INVALID"
+      };
+    }
+    if (
+      !this.calibration.resolution ||
+      this.calibration.resolution[0] <= 0 ||
+      this.calibration.resolution[1] <= 0
+    ) {
+      return {
+        valid: false,
+        reason: "CALIBRATION_INVALID: Camera resolution dimensions are invalid",
+        errorCode: "CALIBRATION_INVALID"
+      };
     }
     return { valid: true };
   }
 }
+

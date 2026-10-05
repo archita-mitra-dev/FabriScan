@@ -1,4 +1,5 @@
 import { DefectClassName, SeverityLevel, DefectDetection } from "../types/index.js";
+export * from "./panel.js";
 
 /**
  * Deterministic Severity Rules based directly on Specification Section 42:

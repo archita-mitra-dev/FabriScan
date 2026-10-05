@@ -48,10 +48,23 @@ export interface DefectDetection {
   mask: Uint8Array; // Binary mask [H * W]
 }
 
+export type InspectionState = "PASS" | "REJECT" | "INSPECTION_UNAVAILABLE";
+
+export interface StageTimings {
+  preprocess_ms: number;
+  inference_ms: number;
+  decode_ms: number;
+  nms_ms: number;
+  mask_ms: number;
+  quantification_ms: number;
+  total_cv_ms: number;
+}
+
 export interface InspectionResult {
   inspectionId: string;
   timestamp: number;
   frameId: number;
+  inspectionState: InspectionState;
   defects: DefectDetection[];
   totalDefects: number;
   rejected: boolean;
@@ -60,6 +73,7 @@ export interface InspectionResult {
   preprocessingTimeMs: number;
   inferenceTimeMs: number;
   postprocessingTimeMs: number;
+  stageTimings?: StageTimings;
   metadata?: {
     modelHash?: string;
     modelVersion?: string;
@@ -67,6 +81,14 @@ export interface InspectionResult {
     fps?: number;
     qualityStatus?: string;
     errorCode?: AIErrorCode;
+    runtimeBackend?: string;
+    calibrationVersion?: string;
+    decisionReason?: string;
+    thresholds?: {
+      confidence: number;
+      iou: number;
+      mask: number;
+    };
   };
 }
 
@@ -80,6 +102,15 @@ export interface AIConfig {
   runtime: "wasm-simd" | "webgpu" | "wasm";
   majorDefectRejectCount?: number;
   cameraId?: string;
+  timeoutMs?: number;
+  freezeFrameThreshold?: number;
+  minBlurScore?: number;
+  minFps?: number;
+  maxMemoryMb?: number;
+  enableClahe?: boolean;
+  debugMode?: boolean;
+  numThreads?: number;
+  expectedChecksum?: string;
 }
 
 export interface CameraConfig {
@@ -89,6 +120,9 @@ export interface CameraConfig {
   pixelsPerMm: number;
   confidenceThreshold: number;
   iouThreshold: number;
+  lens?: string;
+  mountInfo?: string;
+  calibrationVersion?: string;
 }
 
 export interface ModelMetadata {
@@ -99,6 +133,7 @@ export interface ModelMetadata {
   classes: number;
   confidence_threshold: number;
   iou_threshold: number;
+  mask_threshold?: number;
   created_at?: string;
   checksum_sha256?: string;
 }
@@ -123,7 +158,9 @@ export interface ImageQualityMetrics {
   blurScore: number; // variance of laplacian
   isFrozen: boolean;
   isBlurry: boolean;
+  fingerprint: string;
   reason?: string;
+  errorCode?: AIErrorCode;
 }
 
 export interface RuntimeCapabilities {
@@ -133,6 +170,7 @@ export interface RuntimeCapabilities {
   webgpu: boolean;
   sharedArrayBuffer: boolean;
   cameraApi: boolean;
+  numThreads?: number;
 }
 
 export interface BenchmarkMetrics {
@@ -154,3 +192,4 @@ export interface PerClassMetrics {
   f1: number;
   mAP: number;
 }
+

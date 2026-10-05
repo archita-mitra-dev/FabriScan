@@ -11,4 +11,5 @@ export * from "./tracking/index.js";
 export * from "./calibration/index.js";
 export * from "./runtime/index.js";
 export * from "./diagnostics/index.js";
+export * from "./registry/index.js";
 export * from "./engine.js";

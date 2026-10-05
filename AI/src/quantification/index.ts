@@ -5,7 +5,7 @@ export interface GeometryMetrics {
   areaMm2: number;
   centroid: Point2D;
   aspectRatio: number;
-  orientation: number; // in degrees
+  orientation: number; // in degrees [-90, 90] or [0, 180]
 }
 
 export class QuantificationModule {
@@ -14,7 +14,7 @@ export class QuantificationModule {
    * area_mm2 = area_pixels / (K * K)
    */
   public calculateAreaMm2(areaPixels: number, pixelsPerMm: number): number {
-    if (pixelsPerMm <= 0) return 0;
+    if (pixelsPerMm <= 0 || areaPixels <= 0) return 0;
     const kSquared = pixelsPerMm * pixelsPerMm;
     const area = areaPixels / kSquared;
     return Math.round(area * 100) / 100; // 2 decimal precision
@@ -54,7 +54,8 @@ export class QuantificationModule {
   }
 
   /**
-   * Calculate centroid, aspect ratio and orientation of the defect
+   * Calculate centroid, aspect ratio and orientation (PCA angle via 2nd-order central moments)
+   * No fallback to bounding box area if mask is empty.
    */
   public calculateGeometry(
     mask: Uint8Array,
@@ -82,24 +83,65 @@ export class QuantificationModule {
       }
     }
 
-    // Fallback to bounding box center if mask is empty
-    const centroid: Point2D = count > 0
-      ? { x: Math.round(sumX / count), y: Math.round(sumY / count) }
-      : { x: Math.round(bbox.x + bbox.width / 2), y: Math.round(bbox.y + bbox.height / 2) };
+    if (count === 0) {
+      return {
+        areaPixels: 0,
+        areaMm2: 0,
+        centroid: {
+          x: Math.round(bbox.x + bbox.width / 2),
+          y: Math.round(bbox.y + bbox.height / 2)
+        },
+        aspectRatio: bbox.height > 0 ? Math.round((bbox.width / bbox.height) * 100) / 100 : 1,
+        orientation: 0
+      };
+    }
 
-    const areaPixels = count > 0 ? count : Math.round(bbox.width * bbox.height);
+    const meanX = sumX / count;
+    const meanY = sumY / count;
+    const centroid: Point2D = {
+      x: Math.round(meanX),
+      y: Math.round(meanY)
+    };
+
+    // Calculate second-order central moments: mu20, mu02, mu11
+    let mu20 = 0;
+    let mu02 = 0;
+    let mu11 = 0;
+
+    for (let y = minY; y < maxY; y++) {
+      for (let x = minX; x < maxX; x++) {
+        if (mask[y * width + x] === 1) {
+          const dx = x - meanX;
+          const dy = y - meanY;
+          mu20 += dx * dx;
+          mu02 += dy * dy;
+          mu11 += dx * dy;
+        }
+      }
+    }
+
+    mu20 /= count;
+    mu02 /= count;
+    mu11 /= count;
+
+    // Orientation from PCA / inertia tensor: theta = 0.5 * atan2(2 * mu11, mu20 - mu02)
+    const thetaRad = 0.5 * Math.atan2(2 * mu11, mu20 - mu02);
+    let orientationDeg = Math.round((thetaRad * 180 / Math.PI) * 10) / 10;
+    if (orientationDeg < 0) {
+      orientationDeg += 180;
+    }
+
+    const areaPixels = count;
     const areaMm2 = this.calculateAreaMm2(areaPixels, pixelsPerMm);
     const aspectRatio = bbox.height > 0 ? Math.round((bbox.width / bbox.height) * 100) / 100 : 1;
-
-    // Approximate orientation angle (degrees)
-    const orientation = bbox.width >= bbox.height ? 0 : 90;
 
     return {
       areaPixels,
       areaMm2,
       centroid,
       aspectRatio,
-      orientation
+      orientation: orientationDeg
     };
   }
 }
+

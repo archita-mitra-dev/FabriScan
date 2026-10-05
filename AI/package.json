@@ -6,7 +6,7 @@
   "types": "src/index.ts",
   "type": "module",
   "scripts": {
-    "test": "node --test --loader ts-node/esm tests/**/*.test.ts",
+    "test": "npm run build && node tests/run_all_tests.js",
     "build": "tsc"
   },
   "dependencies": {
