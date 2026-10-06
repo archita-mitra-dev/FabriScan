@@ -108,9 +108,7 @@ export class FabriScanAIEngine {
             if (meta.mask_threshold !== undefined) this.config.maskThreshold = meta.mask_threshold;
             if (meta.model_version) this.config.modelVersion = meta.model_version;
             if (meta.input_size && Array.isArray(meta.input_size)) this.config.inputSize = meta.input_size[0];
-          } catch {
-            // Optional metadata file missing
-          }
+          } catch {}
 
           try {
             const threshContent = await fs.readFile(path.join(packageDir, "thresholds.json"), "utf8");
@@ -119,9 +117,7 @@ export class FabriScanAIEngine {
             if (thresh.iou_threshold !== undefined) this.config.iouThreshold = thresh.iou_threshold;
             if (thresh.mask_threshold !== undefined) this.config.maskThreshold = thresh.mask_threshold;
             if (thresh.max_major_defects !== undefined) this.config.majorDefectRejectCount = thresh.max_major_defects;
-          } catch {
-            // Optional thresholds file missing
-          }
+          } catch {}
 
           try {
             const checksumContent = await fs.readFile(path.join(packageDir, "checksum.sha256"), "utf8");
@@ -129,17 +125,95 @@ export class FabriScanAIEngine {
             if (match) {
               expectedChecksum = match[1];
             }
-          } catch {
-            // Optional checksum file missing
-          }
+          } catch {}
+        } else if (typeof fetch !== "undefined") {
+          // Browser environment: fetch package artifacts from packageDir URL
+          try {
+            const metaRes = await fetch(`${packageDir}/metadata.json`);
+            if (metaRes.ok) {
+              const meta = await metaRes.json();
+              if (meta.checksum_sha256) expectedChecksum = meta.checksum_sha256;
+              if (meta.confidence_threshold !== undefined) this.config.confidenceThreshold = meta.confidence_threshold;
+              if (meta.iou_threshold !== undefined) this.config.iouThreshold = meta.iou_threshold;
+              if (meta.mask_threshold !== undefined) this.config.maskThreshold = meta.mask_threshold;
+              if (meta.model_version) this.config.modelVersion = meta.model_version;
+              if (meta.input_size && Array.isArray(meta.input_size)) this.config.inputSize = meta.input_size[0];
+            }
+          } catch {}
+
+          try {
+            const threshRes = await fetch(`${packageDir}/thresholds.json`);
+            if (threshRes.ok) {
+              const thresh = await threshRes.json();
+              if (thresh.confidence_threshold !== undefined) this.config.confidenceThreshold = thresh.confidence_threshold;
+              if (thresh.iou_threshold !== undefined) this.config.iouThreshold = thresh.iou_threshold;
+              if (thresh.mask_threshold !== undefined) this.config.maskThreshold = thresh.mask_threshold;
+              if (thresh.max_major_defects !== undefined) this.config.majorDefectRejectCount = thresh.max_major_defects;
+            }
+          } catch {}
+
+          try {
+            const csRes = await fetch(`${packageDir}/checksum.sha256`);
+            if (csRes.ok) {
+              const csText = await csRes.text();
+              const match = csText.trim().match(/^([a-fA-F0-9]{64})/);
+              if (match) {
+                expectedChecksum = match[1];
+              }
+            }
+          } catch {}
         }
-      } catch {
-        // Ignored in purely client-side browser context without static files
-      }
+      } catch {}
 
       // Sync updated config to submodules
       this.postprocessor.setThresholds(this.config.confidenceThreshold, this.config.iouThreshold);
       this.segmentation.setMaskThreshold(this.config.maskThreshold);
+    } else if (!expectedChecksum && typeof window === "undefined") {
+      // Buffer provided without a checksum: attempt to load from the default model package
+      // (e.g., when the caller reads model.onnx manually and passes it as ArrayBuffer)
+      try {
+        const fs = await import("node:fs/promises");
+        const path = await import("node:path");
+        const defaultPkgDir = "models/FS-SEG-1.0.0";
+
+        try {
+          const metaContent = await fs.readFile(path.join(defaultPkgDir, "metadata.json"), "utf8");
+          const meta = JSON.parse(metaContent);
+          if (meta.checksum_sha256) expectedChecksum = meta.checksum_sha256;
+          if (meta.confidence_threshold !== undefined) this.config.confidenceThreshold = meta.confidence_threshold;
+          if (meta.iou_threshold !== undefined) this.config.iouThreshold = meta.iou_threshold;
+          if (meta.mask_threshold !== undefined) this.config.maskThreshold = meta.mask_threshold;
+          if (meta.model_version) this.config.modelVersion = meta.model_version;
+          if (meta.input_size && Array.isArray(meta.input_size)) this.config.inputSize = meta.input_size[0];
+        } catch {}
+
+        try {
+          const threshContent = await fs.readFile(path.join(defaultPkgDir, "thresholds.json"), "utf8");
+          const thresh = JSON.parse(threshContent);
+          if (thresh.confidence_threshold !== undefined) this.config.confidenceThreshold = thresh.confidence_threshold;
+          if (thresh.iou_threshold !== undefined) this.config.iouThreshold = thresh.iou_threshold;
+          if (thresh.mask_threshold !== undefined) this.config.maskThreshold = thresh.mask_threshold;
+          if (thresh.max_major_defects !== undefined) this.config.majorDefectRejectCount = thresh.max_major_defects;
+        } catch {}
+
+        if (!expectedChecksum) {
+          try {
+            const checksumContent = await fs.readFile(path.join(defaultPkgDir, "checksum.sha256"), "utf8");
+            const match = checksumContent.trim().match(/^([a-fA-F0-9]{64})/);
+            if (match) expectedChecksum = match[1];
+          } catch {}
+        }
+
+        this.postprocessor.setThresholds(this.config.confidenceThreshold, this.config.iouThreshold);
+        this.segmentation.setMaskThreshold(this.config.maskThreshold);
+      } catch {}
+    }
+
+    // Fail-closed verification (FIX 4 & MSIL-FS-SRS-2026-V1.0 Section 96)
+    if (!expectedChecksum) {
+      throw new Error(
+        "MODEL_LOAD_ERROR: Cryptographic model checksum missing. Fail-closed verification requires expected checksum."
+      );
     }
 
     // 2. Validate calibration at initialization (Fail-safe principle)
@@ -149,13 +223,25 @@ export class FabriScanAIEngine {
     }
 
     // 3. Detect hardware capabilities and select execution backend
+    const caps = await this.runtime.detectCapabilities();
     this.activeBackend = await this.runtime.selectBackend(this.config.runtime === "webgpu");
+    if (caps.numThreads) {
+      this.inference.setNumThreads(caps.numThreads);
+    }
 
     // 4. Load ONNX model and verify SHA-256 integrity
     await this.inference.loadModel(actualModelTarget, this.activeBackend, expectedChecksum);
 
     // 5. Warm up engine (excluded from production frame latency budget)
     await this.inference.warmup(3);
+  }
+
+  public getInferenceModule(): InferenceModule {
+    return this.inference;
+  }
+
+  public setInferenceSession(mockSession: any): void {
+    this.inference.setSession(mockSession);
   }
 
   public getConfig(): AIConfig {
@@ -232,10 +318,6 @@ export class FabriScanAIEngine {
     return this.runtime;
   }
 
-  public getInferenceModule(): InferenceModule {
-    return this.inference;
-  }
-
   public async loadShadowModel(
     modelPathOrBuffer: string | ArrayBuffer | Uint8Array,
     expectedChecksum?: string
@@ -305,6 +387,7 @@ export class FabriScanAIEngine {
           modelVersion: this.config.modelVersion,
           modelHash: this.inference.getModelChecksum(),
           cameraId: this.config.cameraId,
+          runtimeBackend: this.activeBackend,
           errorCode: "MEMORY_PRESSURE",
           decisionReason: `MEMORY_PRESSURE: Heap usage ${memUsage}MB exceeded limit ${this.config.maxMemoryMb || 450}MB`
         }
@@ -330,23 +413,24 @@ export class FabriScanAIEngine {
           modelVersion: this.config.modelVersion,
           modelHash: this.inference.getModelChecksum(),
           cameraId: this.config.cameraId,
+          runtimeBackend: this.activeBackend,
           errorCode: "CAMERA_FRAME_INVALID",
           decisionReason: `LOW_FPS: Measured FPS ${this.camera.getMeasuredFPS()} is below threshold`
         }
       };
     }
 
-    // Latest-frame-wins strategy: Drop stale frame if busy
+    // Latest-frame-wins strategy: Drop stale frame if busy (FIX 5)
     if (this.isProcessing) {
       const elapsed = performance.now() - overallStart;
       return {
         inspectionId,
         timestamp: Date.now(),
         frameId,
-        inspectionState: "INSPECTION_UNAVAILABLE",
+        inspectionState: "FRAME_SKIPPED",
         defects: [],
         totalDefects: 0,
-        rejected: true,
+        rejected: false,
         severity: "NONE",
         processingTimeMs: Math.round(elapsed * 10) / 10,
         preprocessingTimeMs: 0,
@@ -356,7 +440,8 @@ export class FabriScanAIEngine {
           modelVersion: this.config.modelVersion,
           modelHash: this.inference.getModelChecksum(),
           cameraId: this.config.cameraId,
-          errorCode: "MEMORY_PRESSURE",
+          errorCode: "FRAME_DROPPED",
+          runtimeBackend: this.activeBackend,
           decisionReason: "FRAME_DROPPED_CONCURRENCY_PRESSURE"
         }
       };
@@ -388,6 +473,7 @@ export class FabriScanAIEngine {
             modelHash: this.inference.getModelChecksum(),
             cameraId: this.config.cameraId,
             fps: this.diagnostics.getFPS(),
+            runtimeBackend: this.activeBackend,
             qualityStatus: calibValidation.reason,
             errorCode: calibValidation.errorCode || "CALIBRATION_INVALID",
             decisionReason: calibValidation.reason
@@ -433,6 +519,7 @@ export class FabriScanAIEngine {
             modelHash: this.inference.getModelChecksum(),
             cameraId: this.config.cameraId,
             fps: this.diagnostics.getFPS(),
+            runtimeBackend: this.activeBackend,
             qualityStatus: qualityMetrics.reason,
             errorCode: qualityMetrics.errorCode || "CAMERA_FRAME_INVALID",
             decisionReason: qualityMetrics.reason
@@ -452,12 +539,18 @@ export class FabriScanAIEngine {
       try {
         inferenceOutputs = await this.inference.infer(
           planarTensor,
-          this.config.timeoutMs || 100
+          this.config.timeoutMs ?? 150
         );
       } catch (err: any) {
         const elapsed = performance.now() - overallStart;
         const isTimeout = err.message && err.message.includes("TIMEOUT");
         const errorCode: AIErrorCode = isTimeout ? "INFERENCE_TIMEOUT" : "MODEL_RUNTIME_ERROR";
+
+        if (isTimeout) {
+          try {
+            await this.inference.reinitialize();
+          } catch {}
+        }
 
         return {
           inspectionId,
@@ -477,6 +570,7 @@ export class FabriScanAIEngine {
             modelHash: this.inference.getModelChecksum(),
             cameraId: this.config.cameraId,
             fps: this.diagnostics.getFPS(),
+            runtimeBackend: this.activeBackend,
             errorCode,
             decisionReason: err.message
           }
@@ -573,6 +667,7 @@ export class FabriScanAIEngine {
             modelVersion: this.config.modelVersion,
             modelHash: this.inference.getModelChecksum(),
             cameraId: this.config.cameraId,
+            runtimeBackend: this.activeBackend,
             errorCode: "POSTPROCESSING_ERROR",
             decisionReason: postErr.message
           }

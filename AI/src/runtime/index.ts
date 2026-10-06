@@ -1,3 +1,4 @@
+import * as ort from "onnxruntime-web";
 import { RuntimeCapabilities } from "../types/index.js";
 
 export class RuntimeModule {
@@ -11,13 +12,13 @@ export class RuntimeModule {
 
     const hasWasm = typeof WebAssembly !== "undefined" && typeof WebAssembly.validate === "function";
 
-    // Detect WASM SIMD support (test minimal SIMD bytecode)
+    // Standard WebAssembly SIMD feature probe (Fixed per MSIL-FS-SRS-2026-V1.0)
     let hasSimd = false;
     if (hasWasm) {
       try {
         const simdTestBytes = new Uint8Array([
           0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10,
-          10, 1, 8, 0, 125, 0, 0, 0, 0, 11
+          10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11
         ]);
         hasSimd = WebAssembly.validate(simdTestBytes);
       } catch {
@@ -26,7 +27,37 @@ export class RuntimeModule {
     }
 
     const hasSharedArrayBuffer = typeof SharedArrayBuffer !== "undefined";
-    const hasThreads = typeof Worker !== "undefined" && hasSharedArrayBuffer;
+    const isCrossOriginIsolated = typeof crossOriginIsolated !== "undefined" ? crossOriginIsolated : true;
+    const canUseThreads = typeof Worker !== "undefined" && hasSharedArrayBuffer && isCrossOriginIsolated;
+
+    let numThreads = 1;
+    if (canUseThreads) {
+      let hardwareThreads = 4;
+      if (typeof navigator !== "undefined" && navigator.hardwareConcurrency) {
+        hardwareThreads = navigator.hardwareConcurrency;
+      } else {
+        try {
+          const os = await import("node:os");
+          hardwareThreads = os.cpus()?.length || 4;
+        } catch {
+          hardwareThreads = 4;
+        }
+      }
+      numThreads = Math.max(1, Math.min(4, hardwareThreads));
+    } else {
+      // Fall back to 1 thread when SharedArrayBuffer or cross-origin isolation is missing
+      numThreads = 1;
+    }
+
+    // Configure ONNX Runtime Web environment from detected capabilities
+    try {
+      if (ort.env && ort.env.wasm) {
+        ort.env.wasm.simd = hasSimd;
+        ort.env.wasm.numThreads = numThreads;
+      }
+    } catch {
+      // Ignored if ort.env is unconfigurable
+    }
 
     // Detect WebGPU support
     let hasWebGPU = false;
@@ -47,10 +78,11 @@ export class RuntimeModule {
     this.capabilities = {
       wasm: hasWasm,
       simd: hasSimd,
-      threads: hasThreads,
+      threads: canUseThreads,
       webgpu: hasWebGPU,
-      sharedArrayBuffer: hasSharedArrayBuffer,
-      cameraApi: hasCameraApi
+      sharedArrayBuffer: hasSharedArrayBuffer && isCrossOriginIsolated,
+      cameraApi: hasCameraApi,
+      numThreads
     };
 
     return this.capabilities;

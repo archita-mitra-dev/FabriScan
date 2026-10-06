@@ -48,7 +48,7 @@ export interface DefectDetection {
   mask: Uint8Array; // Binary mask [H * W]
 }
 
-export type InspectionState = "PASS" | "REJECT" | "INSPECTION_UNAVAILABLE";
+export type InspectionState = "PASS" | "REJECT" | "INSPECTION_UNAVAILABLE" | "FRAME_SKIPPED";
 
 export interface StageTimings {
   preprocess_ms: number;
@@ -149,7 +149,8 @@ export type AIErrorCode =
   | "CALIBRATION_MISSING"
   | "CALIBRATION_INVALID"
   | "UNSUPPORTED_RUNTIME"
-  | "MEMORY_PRESSURE";
+  | "MEMORY_PRESSURE"
+  | "FRAME_DROPPED";
 
 export interface ImageQualityMetrics {
   isValid: boolean;

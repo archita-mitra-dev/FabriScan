@@ -1,3 +1,12 @@
+/**
+ * Maruti FabriScan AI/CV Engine TypeScript Unit & Integration Tests
+ * 
+ * Note on test architecture:
+ * - tests/engine.test.ts runs directly against the TypeScript source in src/
+ *   via ts-node for developer unit testing and type-safe verification.
+ * - tests/engine.test.js runs against the compiled JavaScript build in dist/
+ *   to verify compiled bundle exports and pure Node.js runtime behavior.
+ */
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -7,7 +16,8 @@ import { QuantificationModule } from "../src/quantification/index.js";
 import { SeverityModule } from "../src/severity/index.js";
 import { CalibrationModule } from "../src/calibration/index.js";
 import { SegmentationModule } from "../src/segmentation/index.js";
-import { InferenceModule } from "../src/inference/index.js";
+import { InferenceModule, computeSHA256 } from "../src/inference/index.js";
+import { RuntimeModule } from "../src/runtime/index.js";
 import { FabriScanAIEngine } from "../src/engine.js";
 
 const __filename = fileURLToPath(import.meta.url);

@@ -10,7 +10,7 @@
   "confidence_threshold": 0.4,
   "iou_threshold": 0.45,
   "mask_threshold": 0.5,
-  "checksum_sha256": "b5f681f1a359e47e592c0a187db55ba199aa07c977081f0c6fa7eec7534e99f5",
+  "checksum_sha256": "bded3c381e085272bc61087bd4061e7fd6966f5b33f1961d81684ced7c33e2b9",
   "inputs": [
     {
       "name": "images",

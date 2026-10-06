@@ -27,5 +27,6 @@ export const DEFAULT_AI_CONFIG: AIConfig = {
   pixelsPerMm: 12.42,
   runtime: "wasm-simd",
   majorDefectRejectCount: 3,
-  cameraId: "CAM-01"
+  cameraId: "CAM-01",
+  timeoutMs: 150
 };

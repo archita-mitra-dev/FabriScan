@@ -57,6 +57,9 @@ export class PanelInspectionAggregator {
   }
 
   public addFrame(frameResult: InspectionResult, trackedDefects?: TrackedDefect[]): void {
+    if (frameResult.inspectionState === "FRAME_SKIPPED") {
+      return;
+    }
     if (this.frames.length === 0) {
       this.startTime = frameResult.timestamp;
     }

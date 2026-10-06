@@ -7,6 +7,21 @@ export interface InferenceOutputs {
   inferenceTimeMs: number;
 }
 
+export interface IInferenceDriver {
+  loadModel(
+    modelPathOrBuffer: string | ArrayBuffer | Uint8Array,
+    backend?: "wasm-simd" | "webgpu" | "wasm",
+    expectedChecksum?: string
+  ): Promise<void>;
+  warmup(iterations?: number): Promise<number[]>;
+  infer(planarTensor: Float32Array, timeoutMs?: number): Promise<InferenceOutputs>;
+  getModelChecksum(): string | undefined;
+  isReady(): boolean;
+  dispose(): Promise<void>;
+  setSession?(session: any): void;
+  reinitialize?(): Promise<void>;
+}
+
 /**
  * Computes SHA-256 hash in browser and Node environments
  */
@@ -29,26 +44,15 @@ export async function computeSHA256(data: ArrayBuffer | Uint8Array): Promise<str
   }
 }
 
-export class InferenceModule {
-  private session: ort.InferenceSession | null = null;
+/**
+ * Direct In-Thread Inference Driver (used in Node.js and testing environments)
+ */
+export class DirectInferenceDriver implements IInferenceDriver {
+  private session: ort.InferenceSession | any = null;
   private isLoaded = false;
   private isWarmedUp = false;
   private modelChecksum?: string;
   private numThreads = 1;
-
-  constructor() {
-    // Configure ONNX Runtime Web execution flags (Spec Section 58)
-    // For multithreading with SharedArrayBuffer, the web server MUST supply headers:
-    // Cross-Origin-Opener-Policy: same-origin
-    // Cross-Origin-Embedder-Policy: require-corp
-    try {
-      if (ort.env && ort.env.wasm) {
-        ort.env.wasm.simd = true;
-      }
-    } catch {
-      // Ignored if in unsupported environment
-    }
-  }
 
   public setNumThreads(numThreads: number) {
     this.numThreads = Math.max(1, numThreads);
@@ -57,9 +61,15 @@ export class InferenceModule {
     }
   }
 
-  /**
-   * Load ONNX model with selected execution backend and verify SHA-256 checksum
-   */
+  public setSession(mockSession: any) {
+    this.session = mockSession;
+    this.isLoaded = true;
+    this.isWarmedUp = true;
+    if (!this.modelChecksum) {
+      this.modelChecksum = "mock-model-hash";
+    }
+  }
+
   public async loadModel(
     modelPathOrBuffer: string | ArrayBuffer | Uint8Array,
     backend: "wasm-simd" | "webgpu" | "wasm" = "wasm-simd",
@@ -78,7 +88,6 @@ export class InferenceModule {
             const buffer = await response.arrayBuffer();
             modelBytes = new Uint8Array(buffer);
           } catch {
-            // Fallback for Node fs
             const fs = await import("node:fs/promises");
             modelBytes = new Uint8Array(await fs.readFile(modelPathOrBuffer));
           }
@@ -92,18 +101,23 @@ export class InferenceModule {
           : new Uint8Array(modelPathOrBuffer);
       }
 
-      // Compute and verify checksum if expectedChecksum provided
+      // Compute cryptographic hash
       const actualHash = await computeSHA256(modelBytes);
       this.modelChecksum = actualHash;
 
-      if (expectedChecksum) {
-        const cleanExpected = expectedChecksum.trim().toLowerCase();
-        const cleanActual = actualHash.trim().toLowerCase();
-        if (cleanExpected !== cleanActual) {
-          throw new Error(
-            `MODEL_LOAD_ERROR: Checksum mismatch! Expected ${cleanExpected}, got ${cleanActual}`
-          );
-        }
+      // Fail-closed verification (MSIL-FS-SRS-2026-V1.0 Section 96)
+      if (!expectedChecksum) {
+        throw new Error(
+          "MODEL_LOAD_ERROR: Cryptographic model checksum missing. Fail-closed verification requires expected checksum."
+        );
+      }
+
+      const cleanExpected = expectedChecksum.trim().toLowerCase();
+      const cleanActual = actualHash.trim().toLowerCase();
+      if (cleanExpected !== cleanActual) {
+        throw new Error(
+          `MODEL_LOAD_ERROR: Checksum mismatch! Expected ${cleanExpected}, got ${cleanActual}`
+        );
       }
 
       const sessionOptions: ort.InferenceSession.SessionOptions = {
@@ -126,9 +140,6 @@ export class InferenceModule {
     return this.modelChecksum;
   }
 
-  /**
-   * Warm-up the inference engine before production inspection
-   */
   public async warmup(iterations = 3): Promise<number[]> {
     if (!this.session) {
       throw new Error("MODEL_LOAD_ERROR: Cannot warmup without loaded ONNX session.");
@@ -140,9 +151,8 @@ export class InferenceModule {
 
     for (let i = 0; i < iterations; i++) {
       const t0 = performance.now();
-      const feeds: Record<string, ort.Tensor> = {};
-      const inputName = this.session.inputNames[0] || "images";
-      feeds[inputName] = tensor;
+      const inputName = (this.session.inputNames && this.session.inputNames[0]) || "images";
+      const feeds: Record<string, any> = { [inputName]: tensor };
 
       await this.session.run(feeds);
       latencies.push(performance.now() - t0);
@@ -152,30 +162,30 @@ export class InferenceModule {
     return latencies;
   }
 
-  /**
-   * Run inference on the 1x3x640x640 planar tensor
-   */
   public async infer(
     planarTensor: Float32Array,
-    timeoutMs = 100
+    timeoutMs = 150
   ): Promise<InferenceOutputs> {
     if (!this.session) {
       throw new Error("MODEL_LOAD_ERROR: ONNX model session is not loaded.");
     }
 
     const t0 = performance.now();
-    const inputName = this.session.inputNames[0] || "images";
+    const inputName = (this.session.inputNames && this.session.inputNames[0]) || "images";
     const tensor = new ort.Tensor("float32", planarTensor, [1, 3, 640, 640]);
-    const feeds: Record<string, ort.Tensor> = { [inputName]: tensor };
+    const feeds: Record<string, any> = { [inputName]: tensor };
 
-    // Timeout guard
+    // Timeout guard with Promise.race
     const inferencePromise = this.session.run(feeds);
     let timerId: any;
     const timeoutPromise = new Promise<never>((_, reject) => {
-      timerId = setTimeout(() => reject(new Error("INFERENCE_TIMEOUT: Model execution exceeded deadline")), timeoutMs);
+      timerId = setTimeout(
+        () => reject(new Error("INFERENCE_TIMEOUT: Model execution exceeded deadline")),
+        timeoutMs
+      );
     });
 
-    let results: ort.InferenceSession.OnnxValueMapType;
+    let results: any;
     try {
       results = await Promise.race([inferencePromise, timeoutPromise]);
     } finally {
@@ -183,9 +193,8 @@ export class InferenceModule {
     }
     const elapsed = performance.now() - t0;
 
-    // Detect output names dynamically from ONNX graph
-    const outName0 = this.session.outputNames[0];
-    const outName1 = this.session.outputNames[1];
+    const outName0 = (this.session.outputNames && this.session.outputNames[0]) || "output0";
+    const outName1 = (this.session.outputNames && this.session.outputNames[1]) || "output1";
 
     const tensor0 = results[outName0];
     const tensor1 = results[outName1];
@@ -206,7 +215,7 @@ export class InferenceModule {
   }
 
   public async dispose(): Promise<void> {
-    if (this.session) {
+    if (this.session && typeof this.session.release === "function") {
       await this.session.release();
       this.session = null;
     }
@@ -215,3 +224,325 @@ export class InferenceModule {
   }
 }
 
+/**
+ * Web Worker Inference Driver for dedicated thread isolation in browsers (Spec Section 58)
+ */
+export class WorkerInferenceDriver implements IInferenceDriver {
+  private worker: Worker | null = null;
+  private isLoaded = false;
+  private isWarmedUp = false;
+  private modelChecksum?: string;
+  private numThreads = 1;
+
+  private savedModelTarget: string | ArrayBuffer | Uint8Array | null = null;
+  private savedBackend: "wasm-simd" | "webgpu" | "wasm" = "wasm-simd";
+  private savedExpectedChecksum?: string;
+  private workerFactory?: () => Worker;
+
+  constructor(workerFactory?: () => Worker) {
+    this.workerFactory = workerFactory;
+  }
+
+  private createWorker(): Worker {
+    if (this.workerFactory) {
+      return this.workerFactory();
+    }
+    if (typeof Worker !== "undefined") {
+      try {
+        return new Worker(new URL("../workers/inference.worker.js", import.meta.url), {
+          type: "module"
+        });
+      } catch {
+        return new Worker(new URL("../workers/inference.worker.ts", import.meta.url), {
+          type: "module"
+        });
+      }
+    }
+    throw new Error("UNSUPPORTED_RUNTIME: Web Worker API not available in current environment");
+  }
+
+  public setNumThreads(numThreads: number) {
+    this.numThreads = Math.max(1, numThreads);
+  }
+
+  public async loadModel(
+    modelPathOrBuffer: string | ArrayBuffer | Uint8Array,
+    backend: "wasm-simd" | "webgpu" | "wasm" = "wasm-simd",
+    expectedChecksum?: string
+  ): Promise<void> {
+    this.savedModelTarget = modelPathOrBuffer;
+    this.savedBackend = backend;
+    this.savedExpectedChecksum = expectedChecksum;
+
+    let modelBytes: Uint8Array | null = null;
+    if (typeof modelPathOrBuffer === "string") {
+      const response = await fetch(modelPathOrBuffer);
+      if (!response.ok) {
+        throw new Error(`HTTP error ${response.status} fetching ${modelPathOrBuffer}`);
+      }
+      modelBytes = new Uint8Array(await response.arrayBuffer());
+    } else {
+      modelBytes = modelPathOrBuffer instanceof Uint8Array
+        ? modelPathOrBuffer
+        : new Uint8Array(modelPathOrBuffer);
+    }
+
+    const actualHash = await computeSHA256(modelBytes);
+    this.modelChecksum = actualHash;
+
+    if (!expectedChecksum) {
+      throw new Error(
+        "MODEL_LOAD_ERROR: Cryptographic model checksum missing. Fail-closed verification requires expected checksum."
+      );
+    }
+
+    const cleanExpected = expectedChecksum.trim().toLowerCase();
+    const cleanActual = actualHash.trim().toLowerCase();
+    if (cleanExpected !== cleanActual) {
+      throw new Error(
+        `MODEL_LOAD_ERROR: Checksum mismatch! Expected ${cleanExpected}, got ${cleanActual}`
+      );
+    }
+
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+
+    this.worker = this.createWorker();
+
+    return new Promise<void>((resolve, reject) => {
+      if (!this.worker) return reject(new Error("Worker initialization failed"));
+
+      const timeoutId = setTimeout(() => {
+        reject(new Error("MODEL_LOAD_ERROR: Worker initialization timed out"));
+      }, 10000);
+
+      this.worker.onmessage = (event: MessageEvent) => {
+        const msg = event.data;
+        if (msg.type === "INIT_SUCCESS") {
+          clearTimeout(timeoutId);
+          this.isLoaded = true;
+          this.modelChecksum = msg.modelHash || this.modelChecksum;
+          resolve();
+        } else if (msg.type === "INIT_ERROR") {
+          clearTimeout(timeoutId);
+          this.isLoaded = false;
+          reject(new Error(`MODEL_LOAD_ERROR: ${msg.error}`));
+        }
+      };
+
+      this.worker.onerror = (err) => {
+        clearTimeout(timeoutId);
+        this.isLoaded = false;
+        reject(new Error(`MODEL_LOAD_ERROR: Worker error: ${err.message}`));
+      };
+
+      this.worker.postMessage({
+        type: "INIT",
+        modelBytes: modelBytes!.buffer,
+        backend,
+        numThreads: this.numThreads,
+        expectedChecksum
+      }, [modelBytes!.buffer]);
+    });
+  }
+
+  public async warmup(iterations = 3): Promise<number[]> {
+    if (!this.worker || !this.isLoaded) {
+      throw new Error("MODEL_LOAD_ERROR: Cannot warmup without loaded worker ONNX session.");
+    }
+
+    return new Promise<number[]>((resolve, reject) => {
+      const timeoutId = setTimeout(() => {
+        reject(new Error("INFERENCE_TIMEOUT: Worker warmup timed out"));
+      }, 10000);
+
+      this.worker!.onmessage = (event: MessageEvent) => {
+        const msg = event.data;
+        if (msg.type === "WARMUP_SUCCESS") {
+          clearTimeout(timeoutId);
+          this.isWarmedUp = true;
+          resolve(msg.latencies);
+        } else {
+          clearTimeout(timeoutId);
+          reject(new Error("MODEL_RUNTIME_ERROR: Warmup failed in worker"));
+        }
+      };
+
+      this.worker!.onerror = (err) => {
+        clearTimeout(timeoutId);
+        reject(new Error(`MODEL_RUNTIME_ERROR: Worker error during warmup: ${err.message}`));
+      };
+
+      this.worker!.postMessage({ type: "WARMUP", iterations });
+    });
+  }
+
+  public async infer(
+    planarTensor: Float32Array,
+    timeoutMs = 150
+  ): Promise<InferenceOutputs> {
+    if (!this.worker || !this.isLoaded) {
+      throw new Error("MODEL_LOAD_ERROR: ONNX model worker is not loaded.");
+    }
+
+    return new Promise<InferenceOutputs>((resolve, reject) => {
+      let isSettled = false;
+
+      const timeoutId = setTimeout(() => {
+        if (isSettled) return;
+        isSettled = true;
+
+        // On timeout, terminate and recreate worker (Spec Section 58)
+        if (this.worker) {
+          try {
+            this.worker.terminate();
+          } catch {}
+          this.worker = null;
+        }
+        this.isLoaded = false;
+        this.isWarmedUp = false;
+
+        reject(new Error("INFERENCE_TIMEOUT: Model execution exceeded deadline"));
+      }, timeoutMs);
+
+      this.worker!.onmessage = (event: MessageEvent) => {
+        if (isSettled) return;
+        isSettled = true;
+        clearTimeout(timeoutId);
+
+        const msg = event.data;
+        if (msg.type === "INFER_SUCCESS") {
+          resolve({
+            output0: msg.output0,
+            output1: msg.output1,
+            inferenceTimeMs: msg.inferenceTimeMs
+          });
+        } else if (msg.type === "INFER_ERROR") {
+          const errCode = msg.errorCode || "MODEL_RUNTIME_ERROR";
+          reject(new Error(`${errCode}: ${msg.error}`));
+        } else {
+          reject(new Error("MODEL_RUNTIME_ERROR: Unexpected response from inference worker"));
+        }
+      };
+
+      this.worker!.onerror = (err) => {
+        if (isSettled) return;
+        isSettled = true;
+        clearTimeout(timeoutId);
+        reject(new Error(`MODEL_RUNTIME_ERROR: Worker execution error: ${err.message}`));
+      };
+
+      // Send inference payload to dedicated worker thread
+      this.worker!.postMessage({
+        type: "INFER",
+        frameId: Date.now(),
+        planarTensor,
+        timeoutMs
+      });
+    });
+  }
+
+  public async reinitialize(): Promise<void> {
+    if (this.savedModelTarget) {
+      await this.loadModel(this.savedModelTarget, this.savedBackend, this.savedExpectedChecksum);
+      await this.warmup(1);
+    }
+  }
+
+  public getModelChecksum(): string | undefined {
+    return this.modelChecksum;
+  }
+
+  public isReady(): boolean {
+    return this.isLoaded && this.isWarmedUp;
+  }
+
+  public async dispose(): Promise<void> {
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+    this.isLoaded = false;
+    this.isWarmedUp = false;
+  }
+}
+
+/**
+ * Unified Inference Module with Driver Abstraction (Spec Section 58)
+ */
+export class InferenceModule {
+  private driver: IInferenceDriver;
+
+  constructor(customDriver?: IInferenceDriver) {
+    if (customDriver) {
+      this.driver = customDriver;
+    } else if (typeof window !== "undefined" && typeof Worker !== "undefined") {
+      this.driver = new WorkerInferenceDriver();
+    } else {
+      this.driver = new DirectInferenceDriver();
+    }
+  }
+
+  public setDriver(driver: IInferenceDriver) {
+    this.driver = driver;
+  }
+
+  public getDriver(): IInferenceDriver {
+    return this.driver;
+  }
+
+  public setSession(mockSession: any) {
+    if (typeof this.driver.setSession === "function") {
+      this.driver.setSession(mockSession);
+    } else {
+      const direct = new DirectInferenceDriver();
+      direct.setSession(mockSession);
+      this.driver = direct;
+    }
+  }
+
+  public setNumThreads(numThreads: number) {
+    if ("setNumThreads" in this.driver) {
+      (this.driver as any).setNumThreads(numThreads);
+    }
+  }
+
+  public async loadModel(
+    modelPathOrBuffer: string | ArrayBuffer | Uint8Array,
+    backend: "wasm-simd" | "webgpu" | "wasm" = "wasm-simd",
+    expectedChecksum?: string
+  ): Promise<void> {
+    return this.driver.loadModel(modelPathOrBuffer, backend, expectedChecksum);
+  }
+
+  public getModelChecksum(): string | undefined {
+    return this.driver.getModelChecksum();
+  }
+
+  public async warmup(iterations = 3): Promise<number[]> {
+    return this.driver.warmup(iterations);
+  }
+
+  public async infer(
+    planarTensor: Float32Array,
+    timeoutMs = 150
+  ): Promise<InferenceOutputs> {
+    return this.driver.infer(planarTensor, timeoutMs);
+  }
+
+  public isReady(): boolean {
+    return this.driver.isReady();
+  }
+
+  public async reinitialize(): Promise<void> {
+    if (typeof this.driver.reinitialize === "function") {
+      await this.driver.reinitialize();
+    }
+  }
+
+  public async dispose(): Promise<void> {
+    return this.driver.dispose();
+  }
+}

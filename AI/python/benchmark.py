@@ -126,7 +126,7 @@ def benchmark_real_image_latency(
 
 def parse_yolo_label(label_path: str, img_w: int, img_h: int) -> List[dict]:
     """
-    Parses standard YOLO label file: class_id cx cy w h (normalized)
+    Parses standard YOLO label file: class_id cx cy w h (normalized) or polygon coordinates
     """
     boxes = []
     if not os.path.exists(label_path):
@@ -135,7 +135,7 @@ def parse_yolo_label(label_path: str, img_w: int, img_h: int) -> List[dict]:
     with open(label_path, "r") as f:
         for line in f:
             parts = line.strip().split()
-            if len(parts) >= 5:
+            if len(parts) == 5:
                 cls_id = int(parts[0])
                 cx = float(parts[1]) * img_w
                 cy = float(parts[2]) * img_h
@@ -145,6 +145,16 @@ def parse_yolo_label(label_path: str, img_w: int, img_h: int) -> List[dict]:
                 y1 = cy - h / 2
                 x2 = cx + w / 2
                 y2 = cy + h / 2
+                boxes.append({
+                    "class_id": cls_id,
+                    "box": [x1, y1, x2, y2]
+                })
+            elif len(parts) > 5:
+                cls_id = int(parts[0])
+                xs = [float(parts[i]) * img_w for i in range(1, len(parts), 2)]
+                ys = [float(parts[i]) * img_h for i in range(2, len(parts), 2)]
+                x1, x2 = min(xs), max(xs)
+                y1, y2 = min(ys), max(ys)
                 boxes.append({
                     "class_id": cls_id,
                     "box": [x1, y1, x2, y2]
