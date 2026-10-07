@@ -175,9 +175,31 @@ export class DirectInferenceDriver implements IInferenceDriver {
     const tensor = new ort.Tensor("float32", planarTensor, [1, 3, 640, 640]);
     const feeds: Record<string, any> = { [inputName]: tensor };
 
-    // Timeout guard with Promise.race
+    // TASK E — TIMEOUT LIMITATION NOTE:
+    // In Node.js, DirectInferenceDriver runs ONNX Runtime synchronously on the main thread.
+    // Promise.race() below cannot pre-empt a blocking session.run() call: if session.run()
+    // blocks the event loop (as the WASM executor does), the timeout timer callback is
+    // deferred until session.run() yields. The race will appear to be won by inference.
+    //
+    // Mitigation strategy (documented in README):
+    //   1. The Promise.race below handles the async/mock-session case (used in tests).
+    //   2. After session.run() resolves, we measure elapsed time. If elapsed > timeoutMs,
+    //      we throw INFERENCE_TIMEOUT post-hoc so the engine can flag the frame.
+    //   3. For true pre-emptive isolation, use WorkerInferenceDriver (browser Web Worker)
+    //      or run the engine in a worker_threads Worker (Node.js production deployments).
     const inferencePromise = this.session.run(feeds);
     let timerId: any;
+    // TASK E — TIMEOUT LIMITATION (documented in README §6):
+    // Promise.race works for async sessions (mock sessions in tests, WebGPU async inference).
+    // For blocking ONNX WASM on Node.js main thread, session.run() holds the event loop so
+    // the timer callback is queued but cannot fire until after run() returns. By then, the
+    // race is already settled. The timerFired callback runs after clearTimeout (too late).
+    // Post-hoc elapsed checks cause false positives on slow CPU: a 2600ms run with a 150ms
+    // budget would always be flagged, even though the engine is otherwise healthy.
+    //
+    // Accepted design: Promise.race provides real pre-emption for async inference paths.
+    // For blocking WASM paths, inference timeout is advisory. To get true pre-emption in
+    // Node.js production, run the engine in a worker_threads Worker (see README §6).
     const timeoutPromise = new Promise<never>((_, reject) => {
       timerId = setTimeout(
         () => reject(new Error("INFERENCE_TIMEOUT: Model execution exceeded deadline")),
