@@ -1,0 +1,60 @@
+version: "3.8"
+
+services:
+  timescaledb:
+    image: timescale/timescaledb:latest-pg15
+    container_name: fabriscan-timescaledb
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+      POSTGRES_DB: fabriscan
+    ports:
+      - "5432:5432"
+    volumes:
+      - timescaledb_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fabriscan"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - fabriscan-net
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fabriscan-backend
+    restart: unless-stopped
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      DATABASE_URL: postgresql+asyncpg://postgres:postgrespassword@timescaledb:5432/fabriscan
+      DATABASE_SYNC_URL: postgresql+psycopg://postgres:postgrespassword@timescaledb:5432/fabriscan
+      JWT_SECRET: msil_fabriscan_super_secret_jwt_key_2026_iatf16949_production_baseline
+      ACTUATOR_MODE: websocket
+      REPORT_STORAGE_PATH: reports
+      EVIDENCE_STORAGE_PATH: evidence
+      MODEL_REGISTRY_PATH: /app/AI/models
+    ports:
+      - "8000:8000"
+    volumes:
+      - backend_reports:/app/reports
+      - backend_evidence:/app/evidence
+      - ../AI:/app/AI:ro
+    networks:
+      - fabriscan-net
+
+volumes:
+  timescaledb_data:
+  backend_reports:
+  backend_evidence:
+
+networks:
+  fabriscan-net:
+    driver: bridge
