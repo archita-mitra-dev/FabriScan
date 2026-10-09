@@ -1,0 +1,94 @@
+"""Maruti FabriScan - Application Settings and Configuration.
+Utilizes Pydantic Settings v2.
+"""
+
+from typing import List, Union
+from pathlib import Path
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore"
+    )
+
+    APP_ENV: str = Field(default="development", description="development, testing, production")
+    APP_NAME: str = Field(default="Maruti FabriScan AOI Backend")
+    APP_HOST: str = Field(default="0.0.0.0")
+    APP_PORT: int = Field(default=8000)
+    API_V1_PREFIX: str = Field(default="/api/v1")
+
+    # Database
+    DATABASE_URL: str = Field(
+        default="postgresql+asyncpg://postgres:postgres@localhost:5432/fabriscan",
+        description="Async SQLAlchemy database connection URI"
+    )
+    DATABASE_SYNC_URL: str = Field(
+        default="postgresql+psycopg://postgres:postgres@localhost:5432/fabriscan",
+        description="Synchronous database connection URI for migrations"
+    )
+    DB_POOL_SIZE: int = Field(default=20)
+    DB_MAX_OVERFLOW: int = Field(default=10)
+    DB_POOL_TIMEOUT: int = Field(default=30)
+    DB_POOL_RECYCLE: int = Field(default=1800)
+
+    # Security & Authentication
+    JWT_SECRET: str = Field(
+        default="msil_fabriscan_super_secret_jwt_key_2026_iatf16949_production_baseline",
+        description="JWT cryptographic signing key"
+    )
+    JWT_ALGORITHM: str = Field(default="HS256")
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=480, description="8-hour operational shift")
+
+    # Actuator & Industrial Control
+    ACTUATOR_MODE: str = Field(default="mock", description="mock, websocket, plc")
+    ACTUATOR_WS_URL: str = Field(default="ws://localhost:8000/ws/rejection-relay")
+    DEFAULT_REJECTION_DURATION_MS: int = Field(default=250)
+    MAX_REJECTION_DURATION_MS: int = Field(default=1000)
+    MIN_REJECTION_DURATION_MS: int = Field(default=50)
+
+    # Storage Paths
+    REPORT_STORAGE_PATH: str = Field(default="reports")
+    EVIDENCE_STORAGE_PATH: str = Field(default="evidence")
+    MODEL_REGISTRY_PATH: str = Field(default="../AI/models")
+
+    # Quality & Business Rules
+    PPM_NCR_THRESHOLD: float = Field(default=50.0, description="PPM threshold triggering automated NCR")
+    BASE_DEBIT_PENALTY_INR: float = Field(default=5000.0, description="Base NCR penalty amount in INR")
+    PER_DEFECT_PENALTY_INR: float = Field(default=750.0, description="Per-defective-part recovery charge in INR")
+
+    # CORS
+    CORS_ORIGINS: List[str] = Field(
+        default=["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000", "http://127.0.0.1:5173"]
+    )
+
+    # Logging
+    LOG_LEVEL: str = Field(default="INFO")
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
+        if isinstance(v, str) and not v.startswith("["):
+            return [i.strip() for i in v.split(",") if i.strip()]
+        elif isinstance(v, list):
+            return v
+        return ["*"]
+
+    @property
+    def reports_dir(self) -> Path:
+        p = Path(self.REPORT_STORAGE_PATH)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def evidence_dir(self) -> Path:
+        p = Path(self.EVIDENCE_STORAGE_PATH)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+
+settings = Settings()
