@@ -8,6 +8,7 @@ export type CameraConnectionStatus =
   | 'STOPPED';
 
 export type AIModelStatus =
+  | 'INITIALIZING'
   | 'READY'
   | 'NOT_CONNECTED';
 

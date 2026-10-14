@@ -120,6 +120,10 @@ export class DirectInferenceDriver implements IInferenceDriver {
         );
       }
 
+      if (typeof window !== "undefined" && ort.env && ort.env.wasm) {
+        ort.env.wasm.wasmPaths = "/wasm/";
+      }
+
       const sessionOptions: ort.InferenceSession.SessionOptions = {
         executionProviders: backend === "webgpu" ? ["webgpu", "wasm"] : ["wasm"],
         graphOptimizationLevel: "all"
@@ -164,7 +168,7 @@ export class DirectInferenceDriver implements IInferenceDriver {
 
   public async infer(
     planarTensor: Float32Array,
-    timeoutMs = 150
+    timeoutMs = 10000
   ): Promise<InferenceOutputs> {
     if (!this.session) {
       throw new Error("MODEL_LOAD_ERROR: ONNX model session is not loaded.");
@@ -270,15 +274,9 @@ export class WorkerInferenceDriver implements IInferenceDriver {
       return this.workerFactory();
     }
     if (typeof Worker !== "undefined") {
-      try {
-        return new Worker(new URL("../workers/inference.worker.js", import.meta.url), {
-          type: "module"
-        });
-      } catch {
-        return new Worker(new URL("../workers/inference.worker.ts", import.meta.url), {
-          type: "module"
-        });
-      }
+      return new Worker(new URL("../workers/inference.worker.ts", import.meta.url), {
+        type: "module"
+      });
     }
     throw new Error("UNSUPPORTED_RUNTIME: Web Worker API not available in current environment");
   }
@@ -357,16 +355,18 @@ export class WorkerInferenceDriver implements IInferenceDriver {
       this.worker.onerror = (err) => {
         clearTimeout(timeoutId);
         this.isLoaded = false;
-        reject(new Error(`MODEL_LOAD_ERROR: Worker error: ${err.message}`));
+        const msg = err.message || (err as any).error?.message || "Worker initialization or script loading failed";
+        reject(new Error(`MODEL_LOAD_ERROR: Worker error: ${msg}`));
       };
 
+      const transferBuffer = modelBytes!.slice(0).buffer;
       this.worker.postMessage({
         type: "INIT",
-        modelBytes: modelBytes!.buffer,
+        modelBytes: transferBuffer,
         backend,
         numThreads: this.numThreads,
         expectedChecksum
-      }, [modelBytes!.buffer]);
+      }, [transferBuffer]);
     });
   }
 
@@ -394,7 +394,8 @@ export class WorkerInferenceDriver implements IInferenceDriver {
 
       this.worker!.onerror = (err) => {
         clearTimeout(timeoutId);
-        reject(new Error(`MODEL_RUNTIME_ERROR: Worker error during warmup: ${err.message}`));
+        const msg = err.message || (err as any).error?.message || "Worker error during warmup";
+        reject(new Error(`MODEL_RUNTIME_ERROR: Worker error during warmup: ${msg}`));
       };
 
       this.worker!.postMessage({ type: "WARMUP", iterations });
@@ -403,7 +404,7 @@ export class WorkerInferenceDriver implements IInferenceDriver {
 
   public async infer(
     planarTensor: Float32Array,
-    timeoutMs = 150
+    timeoutMs = 10000
   ): Promise<InferenceOutputs> {
     if (!this.worker || !this.isLoaded) {
       throw new Error("MODEL_LOAD_ERROR: ONNX model worker is not loaded.");
@@ -453,7 +454,8 @@ export class WorkerInferenceDriver implements IInferenceDriver {
         if (isSettled) return;
         isSettled = true;
         clearTimeout(timeoutId);
-        reject(new Error(`MODEL_RUNTIME_ERROR: Worker execution error: ${err.message}`));
+        const msg = err.message || (err as any).error?.message || "Worker execution error";
+        reject(new Error(`MODEL_RUNTIME_ERROR: Worker execution error: ${msg}`));
       };
 
       // Send inference payload to dedicated worker thread
@@ -525,9 +527,12 @@ export class InferenceModule {
     }
   }
 
+  private numThreads = 1;
+
   public setNumThreads(numThreads: number) {
+    this.numThreads = Math.max(1, numThreads);
     if ("setNumThreads" in this.driver) {
-      (this.driver as any).setNumThreads(numThreads);
+      (this.driver as any).setNumThreads(this.numThreads);
     }
   }
 
@@ -536,7 +541,26 @@ export class InferenceModule {
     backend: "wasm-simd" | "webgpu" | "wasm" = "wasm-simd",
     expectedChecksum?: string
   ): Promise<void> {
-    return this.driver.loadModel(modelPathOrBuffer, backend, expectedChecksum);
+    const backupTarget =
+      modelPathOrBuffer instanceof Uint8Array
+        ? modelPathOrBuffer.slice(0)
+        : modelPathOrBuffer instanceof ArrayBuffer
+          ? modelPathOrBuffer.slice(0)
+          : modelPathOrBuffer;
+
+    try {
+      return await this.driver.loadModel(modelPathOrBuffer, backend, expectedChecksum);
+    } catch (err: any) {
+      if (this.driver instanceof WorkerInferenceDriver) {
+        console.warn("Worker inference driver failed to load model, falling back to DirectInferenceDriver:", err);
+        const direct = new DirectInferenceDriver();
+        direct.setNumThreads(this.numThreads);
+        await direct.loadModel(backupTarget, backend, expectedChecksum);
+        this.driver = direct;
+        return;
+      }
+      throw err;
+    }
   }
 
   public getModelChecksum(): string | undefined {
@@ -549,7 +573,7 @@ export class InferenceModule {
 
   public async infer(
     planarTensor: Float32Array,
-    timeoutMs = 150
+    timeoutMs = 10000
   ): Promise<InferenceOutputs> {
     return this.driver.infer(planarTensor, timeoutMs);
   }

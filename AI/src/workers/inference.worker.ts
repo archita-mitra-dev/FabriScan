@@ -1,5 +1,16 @@
 import * as ort from "onnxruntime-web";
-import { computeSHA256 } from "../inference/index.js";
+import wasmModuleUrl from "onnxruntime-web/ort-wasm-simd-threaded.jsep.mjs?url";
+import wasmBinaryUrl from "onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm?url";
+
+async function computeSHA256(data: ArrayBuffer | Uint8Array): Promise<string> {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    const hashBuffer = await crypto.subtle.digest("SHA-256", bytes as unknown as BufferSource);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+  return "";
+}
 
 export type WorkerRequest =
   | {
@@ -63,6 +74,10 @@ if (typeof self !== "undefined" && typeof self.postMessage === "function") {
       if (msg.type === "INIT") {
         try {
           if (ort.env && ort.env.wasm) {
+            ort.env.wasm.wasmPaths = {
+              mjs: wasmModuleUrl,
+              wasm: wasmBinaryUrl
+            };
             ort.env.wasm.simd = true;
             if (msg.numThreads) {
               ort.env.wasm.numThreads = msg.numThreads;
@@ -182,4 +197,3 @@ if (typeof self !== "undefined" && typeof self.postMessage === "function") {
     }
   };
 }
-

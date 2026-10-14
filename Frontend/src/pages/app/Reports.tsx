@@ -91,8 +91,10 @@ export const Reports: React.FC = () => {
   const totalInspected = filteredRecords.length;
   const goodCount = filteredRecords.filter((r) => r.verdict === 'GOOD').length;
   const rejectedCount = filteredRecords.filter((r) => r.verdict === 'NOT_GOOD').length;
-  const ftrPct = totalInspected > 0 ? (goodCount / totalInspected) * 100 : 100;
-  const ppm = totalInspected > 0 ? (rejectedCount / totalInspected) * 1_000_000 : 0;
+  const noTargetDefectCount = filteredRecords.filter((r) => r.verdict === 'NO_TARGET_DEFECT').length;
+  const decidedCount = goodCount + rejectedCount;
+  const ftrPct = decidedCount > 0 ? (goodCount / decidedCount) * 100 : 0;
+  const ppm = decidedCount > 0 ? (rejectedCount / decidedCount) * 1_000_000 : 0;
 
   // Metadata for export
   const exportMeta: ReportMetadata = useMemo(() => {
@@ -250,6 +252,7 @@ export const Reports: React.FC = () => {
               <option value="ALL">All Verdicts</option>
               <option value="GOOD">Conforming (Good Only)</option>
               <option value="NOT_GOOD">Non-Conforming (Rejected Only)</option>
+              <option value="NO_TARGET_DEFECT">Below Threshold / Closest Match</option>
             </select>
           </div>
         </div>
@@ -281,7 +284,7 @@ export const Reports: React.FC = () => {
       ) : (
         <div className="space-y-6">
           {/* Summary KPIs */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <MetricCard
               label="TOTAL INSPECTED"
               value={formatNumber(totalInspected)}
@@ -290,7 +293,13 @@ export const Reports: React.FC = () => {
             <MetricCard
               label="CONFORMING (GOOD)"
               value={formatNumber(goodCount)}
-              subtitle={`${ftrPct.toFixed(1)}% yield`}
+              subtitle={decidedCount > 0 ? `${ftrPct.toFixed(1)}% yield` : 'No verified decisions'}
+            />
+            <MetricCard
+              label="BELOW THRESHOLD"
+              value={formatNumber(noTargetDefectCount)}
+              subtitle="Closest match is only an estimate"
+              highlight={noTargetDefectCount > 0}
             />
             <MetricCard
               label="NON-CONFORMING"
@@ -299,7 +308,7 @@ export const Reports: React.FC = () => {
             />
             <MetricCard
               label="DEFECTIVE PPM"
-              value={Math.round(ppm).toLocaleString()}
+              value={decidedCount > 0 ? Math.round(ppm).toLocaleString() : '—'}
               subtitle="Parts-per-million"
             />
           </div>
@@ -333,7 +342,9 @@ export const Reports: React.FC = () => {
                 <tbody className="divide-y divide-[#D9DEE5] bg-white">
                   {filteredRecords.slice(0, 50).map((r) => {
                     const isGood = r.verdict === 'GOOD';
-                    const defectClasses = (r.defects || []).map((d) => d.class).join(', ') || 'None';
+                    const noTargetDefect = r.verdict === 'NO_TARGET_DEFECT';
+                    const defectClasses = (r.defects || []).map((d) => d.class).join(', ')
+                      || (r.closestDefect ? `Closest: ${r.closestDefect.class} (${(r.closestDefect.confidence * 100).toFixed(1)}%)` : 'Reinspect for match');
 
                     return (
                       <tr key={r.id} className="hover:bg-[#F5F7FA]">
@@ -349,10 +360,16 @@ export const Reports: React.FC = () => {
                             className={`px-2 py-0.5 rounded-[0.125rem] text-[0.625rem] font-sans font-bold uppercase ${
                               isGood
                                 ? 'bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]'
-                                : 'bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA]'
+                                : noTargetDefect
+                                  ? 'bg-[#DBEAFE] text-[#1E40AF] border border-[#BFDBFE]'
+                                  : 'bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA]'
                             }`}
                           >
-                            {r.verdict}
+                            {noTargetDefect
+                              ? r.closestDefect
+                                ? `CLOSEST: ${r.closestDefect.class}`
+                                : 'REINSPECT'
+                              : r.verdict.replace('_', ' ')}
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-center font-semibold text-[#0F172A]">

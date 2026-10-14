@@ -3,6 +3,27 @@ node_modules/
 dist/
 *.log
 
+# Python environments and test caches
+**/.venv/
+**/venv/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+
+# Local environment configuration
+.env
+.env.*
+!.env.example
+
+# Local SQLite databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+
 # Datasets and raw heavy files
 AI/dataset/
 AI/models/NEU-DET/
@@ -18,3 +39,6 @@ __pycache__/
 # OS files
 .DS_Store
 Thumbs.db
+
+# User-specific VS Code settings
+.vscode/settings.json

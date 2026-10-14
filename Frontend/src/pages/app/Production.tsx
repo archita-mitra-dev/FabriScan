@@ -127,8 +127,10 @@ export const Production: React.FC = () => {
   const totalInspected = filteredRecords.length;
   const acceptedCount = filteredRecords.filter((r) => r.verdict === 'GOOD').length;
   const rejectedCount = filteredRecords.filter((r) => r.verdict === 'NOT_GOOD').length;
-  const firstTimeRightPct = totalInspected > 0 ? (acceptedCount / totalInspected) * 100 : 100;
-  const ppmDefective = totalInspected > 0 ? (rejectedCount / totalInspected) * 1000000 : 0;
+  const noTargetDefectCount = filteredRecords.filter((r) => r.verdict === 'NO_TARGET_DEFECT').length;
+  const decidedCount = acceptedCount + rejectedCount;
+  const firstTimeRightPct = decidedCount > 0 ? (acceptedCount / decidedCount) * 100 : 0;
+  const ppmDefective = decidedCount > 0 ? (rejectedCount / decidedCount) * 1000000 : 0;
 
   // Defect count per class
   const defectCountsByClass = useMemo(() => {
@@ -159,9 +161,9 @@ export const Production: React.FC = () => {
   const trendData = useMemo(() => {
     if (filterMode === 'day') {
       // Group by Hour (0 to 23) in Asia/Kolkata
-      const hourBuckets: Record<number, { inspected: number; good: number; rejected: number }> = {};
+      const hourBuckets: Record<number, { inspected: number; good: number; rejected: number; review: number }> = {};
       for (let h = 0; h < 24; h++) {
-        hourBuckets[h] = { inspected: 0, good: 0, rejected: 0 };
+        hourBuckets[h] = { inspected: 0, good: 0, rejected: 0, review: 0 };
       }
 
       filteredRecords.forEach((record) => {
@@ -170,7 +172,8 @@ export const Production: React.FC = () => {
         if (hourBuckets[h]) {
           hourBuckets[h].inspected += 1;
           if (record.verdict === 'GOOD') hourBuckets[h].good += 1;
-          else hourBuckets[h].rejected += 1;
+          else if (record.verdict === 'NOT_GOOD') hourBuckets[h].rejected += 1;
+          else hourBuckets[h].review += 1;
         }
       });
 
@@ -179,13 +182,14 @@ export const Production: React.FC = () => {
         inspected: hourBuckets[h].inspected,
         good: hourBuckets[h].good,
         rejected: hourBuckets[h].rejected,
+        review: hourBuckets[h].review,
       }));
     } else if (filterMode === 'month') {
       // Group by Day of Month (1 to 31)
       const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
-      const dayBuckets: Record<number, { inspected: number; good: number; rejected: number }> = {};
+      const dayBuckets: Record<number, { inspected: number; good: number; rejected: number; review: number }> = {};
       for (let d = 1; d <= daysInMonth; d++) {
-        dayBuckets[d] = { inspected: 0, good: 0, rejected: 0 };
+        dayBuckets[d] = { inspected: 0, good: 0, rejected: 0, review: 0 };
       }
 
       filteredRecords.forEach((record) => {
@@ -194,7 +198,8 @@ export const Production: React.FC = () => {
         if (dayBuckets[d]) {
           dayBuckets[d].inspected += 1;
           if (record.verdict === 'GOOD') dayBuckets[d].good += 1;
-          else dayBuckets[d].rejected += 1;
+          else if (record.verdict === 'NOT_GOOD') dayBuckets[d].rejected += 1;
+          else dayBuckets[d].review += 1;
         }
       });
 
@@ -205,13 +210,14 @@ export const Production: React.FC = () => {
           inspected: dayBuckets[d].inspected,
           good: dayBuckets[d].good,
           rejected: dayBuckets[d].rejected,
+          review: dayBuckets[d].review,
         };
       });
     } else {
       // Group by Month of Year (1 to 12)
-      const monthBuckets: Record<number, { inspected: number; good: number; rejected: number }> = {};
+      const monthBuckets: Record<number, { inspected: number; good: number; rejected: number; review: number }> = {};
       for (let m = 1; m <= 12; m++) {
-        monthBuckets[m] = { inspected: 0, good: 0, rejected: 0 };
+        monthBuckets[m] = { inspected: 0, good: 0, rejected: 0, review: 0 };
       }
 
       filteredRecords.forEach((record) => {
@@ -220,7 +226,8 @@ export const Production: React.FC = () => {
         if (monthBuckets[m]) {
           monthBuckets[m].inspected += 1;
           if (record.verdict === 'GOOD') monthBuckets[m].good += 1;
-          else monthBuckets[m].rejected += 1;
+          else if (record.verdict === 'NOT_GOOD') monthBuckets[m].rejected += 1;
+          else monthBuckets[m].review += 1;
         }
       });
 
@@ -231,6 +238,7 @@ export const Production: React.FC = () => {
           inspected: monthBuckets[m].inspected,
           good: monthBuckets[m].good,
           rejected: monthBuckets[m].rejected,
+          review: monthBuckets[m].review,
         };
       });
     }
@@ -363,7 +371,7 @@ export const Production: React.FC = () => {
       ) : (
         <>
           {/* KPI Stat Cards (derived 100% from store records) */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
             <MetricCard
               label="TOTAL INSPECTED"
               value={formatNumber(totalInspected)}
@@ -373,8 +381,14 @@ export const Production: React.FC = () => {
             <MetricCard
               label="PASSED (GOOD)"
               value={formatNumber(acceptedCount)}
-              subtitle="Cleared for assembly"
-              trend={totalInspected > 0 ? { value: `${firstTimeRightPct.toFixed(1)}% yield`, isPositive: true } : undefined}
+              subtitle="Verified good only"
+              trend={decidedCount > 0 ? { value: `${firstTimeRightPct.toFixed(1)}% yield`, isPositive: true } : undefined}
+            />
+            <MetricCard
+              label="BELOW THRESHOLD"
+              value={formatNumber(noTargetDefectCount)}
+              subtitle="Closest match is only an estimate"
+              highlight={noTargetDefectCount > 0}
             />
             <MetricCard
               label="REJECTED (NOT GOOD)"
@@ -385,15 +399,15 @@ export const Production: React.FC = () => {
             />
             <MetricCard
               label="FIRST TIME RIGHT (FTR)"
-              value={totalInspected > 0 ? `${firstTimeRightPct.toFixed(1)}%` : '—'}
+              value={decidedCount > 0 ? `${firstTimeRightPct.toFixed(1)}%` : '—'}
               subtitle="Target: >98.0%"
-              trend={totalInspected > 0 ? { value: firstTimeRightPct >= 98.0 ? 'Meets target' : 'Below target', isPositive: firstTimeRightPct >= 98.0 } : undefined}
+              trend={decidedCount > 0 ? { value: firstTimeRightPct >= 98.0 ? 'Meets target' : 'Below target', isPositive: firstTimeRightPct >= 98.0 } : undefined}
             />
             <MetricCard
               label="DEFECT PPM"
-              value={totalInspected > 0 ? formatPpm(ppmDefective) : '0 PPM'}
+              value={decidedCount > 0 ? formatPpm(ppmDefective) : '—'}
               subtitle="Parts Per Million"
-              trend={totalInspected > 0 ? { value: ppmDefective < 20000 ? 'Within limit' : 'Elevated', isPositive: ppmDefective < 20000 } : undefined}
+              trend={decidedCount > 0 ? { value: ppmDefective < 20000 ? 'Within limit' : 'Elevated', isPositive: ppmDefective < 20000 } : undefined}
             />
           </div>
 
@@ -441,6 +455,7 @@ export const Production: React.FC = () => {
                     />
                     <Area type="monotone" dataKey="inspected" stroke="#1D4ED8" strokeWidth={2} fill="#1D4ED8" fillOpacity={0.12} />
                     <Area type="monotone" dataKey="rejected" stroke="#DC2626" strokeWidth={2} fill="#DC2626" fillOpacity={0.2} />
+                    <Area type="monotone" dataKey="review" stroke="#D97706" strokeWidth={2} fill="#F59E0B" fillOpacity={0.16} />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>

@@ -7,6 +7,7 @@ from app.models.plant_line import PlantLine
 from app.models.supplier import Supplier
 from app.models.batch import BatchRecord
 from app.models.inspection import InspectionLog
+from app.models.evidence import InspectionEvidence
 from app.models.defect import InspectionDefect
 from app.models.rejection import VendorDebitNote, RejectionEvent
 from app.models.user import User
@@ -20,6 +21,7 @@ __all__ = [
     "Supplier",
     "BatchRecord",
     "InspectionLog",
+    "InspectionEvidence",
     "InspectionDefect",
     "VendorDebitNote",
     "RejectionEvent",

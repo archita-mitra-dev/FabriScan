@@ -144,6 +144,8 @@ AI/
 > **Note on latency**: The 35 ms target assumes GPU-accelerated WebGPU or embedded NPU execution.
 > On a CPU-only development machine with ONNX WASM, inference takes 200-900 ms per frame.
 > To run with the GPU WebGPU backend in browser: set `runtime: "webgpu"` in `AIConfig`.
+> The default per-frame inference timeout is 10 seconds to accommodate slower CPU-only browsers;
+> this is a failure ceiling, not a real-time throughput guarantee.
 >
 > **Note on FRR**: NEU-DET/NEU-CLS contains only defect images; there are no clean-panel images.
 > FRR is marked NOT EVALUATED and must not be fabricated. Supply a real clean-panel set to evaluate.

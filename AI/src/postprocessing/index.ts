@@ -104,6 +104,36 @@ export class Postprocessor {
     return rawDetections;
   }
 
+  public getClosestCandidate(
+    output0: Float32Array,
+    numClasses = 6,
+    numProtos = 32,
+    numAnchors = 8400
+  ): { classId: number; className: DefectClassName; confidence: number } | undefined {
+    const numChannels = 4 + numClasses + numProtos;
+    const isTransposed = output0.length === numChannels * numAnchors;
+    let bestScore = 0;
+    let bestClassId = -1;
+
+    for (let anchorIdx = 0; anchorIdx < numAnchors; anchorIdx++) {
+      for (let classId = 0; classId < numClasses; classId++) {
+        const score = isTransposed
+          ? output0[(4 + classId) * numAnchors + anchorIdx]
+          : output0[anchorIdx * numChannels + (4 + classId)];
+
+        if (Number.isFinite(score) && score > bestScore) {
+          bestScore = score;
+          bestClassId = classId;
+        }
+      }
+    }
+
+    const className = DEFECT_CLASSES[bestClassId];
+    return className
+      ? { classId: bestClassId, className, confidence: bestScore }
+      : undefined;
+  }
+
   /**
    * Apply Non-Maximum Suppression (NMS) to suppress overlapping bounding boxes
    */

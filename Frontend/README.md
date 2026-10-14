@@ -70,22 +70,13 @@ All data export functionality runs 100% client-side and offline on air-gapped in
 
 ## Edge Model Integration: Single Entry Point (`recordInspection`)
 
-The frontend persistence layer is decoupled from inference engines and hardware sensors:
+The Live Inspection camera now runs the registered, checksum-verified ONNX segmentation model in an ONNX Runtime Web worker:
 
-- **Location**: [`src/services/inspectionStore.ts`](file:///e:/Maruti%20febriscan/src/services/inspectionStore.ts)
-- **Primary Function**:
-  ```typescript
-  export async function recordInspection(
-    record: Omit<InspectionRecord, 'id'> & { id?: string }
-  ): Promise<InspectionRecord>
-  ```
-- **Where It Is Called**:
-  - In a connected deployment, edge computer vision workers (e.g. Python YOLOv8-Seg TensorRT pipelines, C++ inference daemons, RTSP frame grabbers, or WebSocket streaming clients) invoke `recordInspection(record)` upon completing every blank cycle.
-  - The function commits the record into the client's local IndexedDB store (`fabriscan_inspections`), tags it with high-precision timestamping, and calls `notifySubscribers()` to reactively refresh all active views.
-- **Prototype Empty State**:
-  - Without live edge hardware connected, all historical and real-time data views state:
-    > *"NO INSPECTIONS RECORDED. Records appear when the AI model sends results."*
-  - As soon as the edge service dispatches its first payload to `recordInspection()`, the UI populates immediately without requiring page reloads.
+- Open **Live Inspection**, start a camera, and click **Inspect Part** to run inference against one captured frame. Preview frames are not automatically submitted as inspections.
+- The model artifact and active camera calibration are loaded from the backend. The model SHA-256 checksum is verified before the engine is marked ready.
+- Completed PASS/REJECT results are submitted to `POST /api/v1/inspections/record` and stored in the browser's IndexedDB through `recordInspection()` in `src/services/inspectionStore.ts`.
+- A reject result requires operator confirmation before backend submission because the backend may trigger its configured actuator. If backend submission fails or is declined, the inspection remains in the local store and the dashboard reports that it was not recorded by the backend.
+- The default development batch is `BATCH-2026-10-A`. Development startup creates this batch with its demo line, supplier, and baseline calibration only when those records do not already exist. Production deployments must supply real master data and measured active calibration.
 
 ---
 
@@ -93,6 +84,7 @@ The frontend persistence layer is decoupled from inference engines and hardware 
 
 - **Framework**: React 18 + TypeScript (Strict mode enabled)
 - **Build Tool**: Vite 6
+- **Browser Inference**: ONNX Runtime Web using the existing AI segmentation engine
 - **Styling**: Tailwind CSS v4 (CSS-first `@theme` configuration in `src/index.css`)
 - **Typography (Bundled via npm for 100% offline support)**:
   - `@fontsource-variable/geist`: Display typography
@@ -234,7 +226,9 @@ npm install
 ```bash
 npm run dev
 ```
-Open [http://localhost:5173](http://localhost:5173) in your browser.
+Open [http://localhost:3000](http://localhost:3000) in your browser. The Live Inspection
+page automatically retries AI model initialization every five seconds until the backend,
+database, model registry, and active camera calibration are available.
 
 ### 3. Build & Typecheck for Production
 ```bash
@@ -290,4 +284,3 @@ export const mockWebSocket = new ProductionWebSocketClient();
 - **Hero Entrance Animation**: Features an intentional 4-line fluid clamp headline (`clamp(2.5rem, 4.6vw, 5.5rem)`) with three industrial color tokens (dark ink, blue accent, and teal). Each line is wrapped in an overflow-hidden mask and reveals with a left-to-right wipe (`clip-path: inset(0 100% 0 0)` to `inset(0 0 0 0)`) and a horizontal slide, completing in under 2 seconds. The animation honors `prefers-reduced-motion` and ensures text remains readable even if JavaScript fails.
 - **Pill Navbar Alignment**: The floating navbar uses a strict 3-column CSS grid (`1fr auto 1fr`) to ensure navigation links remain centered regardless of logo or button width, with equal padding and `user-select: none`.
 - **Operators Page & Salted Cryptographic Storage**: Station operator accounts are persisted via `userStore.ts` using salted SHA-256 password hashing powered by the Web Cryptography API (`crypto.subtle`). Only System Administrators have access to `/app/operators`, with strict validation ensuring an administrator cannot self-demote or disable their own account, and at least one active System Administrator always exists. Disabled accounts are barred from signing in and actively revoked if currently authenticated.
-

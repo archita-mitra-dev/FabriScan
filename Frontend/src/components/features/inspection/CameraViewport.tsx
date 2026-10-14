@@ -20,23 +20,38 @@ import { InspectionRecord } from '@/services/inspectionStore';
 interface CameraViewportProps {
   inspection?: InspectionRecord | null;
   onSnapshot?: (imageDataUrl: string) => void;
+  onInspectFrame?: (frame: { data: Uint8ClampedArray; width: number; height: number }) => void;
+  onSafetyChange?: (reason: string | null) => void;
+  safetyInterlocked?: boolean;
+  isInspecting?: boolean;
   className?: string;
 }
 
 export const CameraViewport: React.FC<CameraViewportProps> = ({
   inspection,
   onSnapshot,
+  onInspectFrame,
+  onSafetyChange,
+  safetyInterlocked = false,
+  isInspecting = false,
   className,
 }) => {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const cameraVideoRefs = useRef(new Map<string, HTMLVideoElement>());
+  const activeStreamsRef = useRef<Record<string, MediaStream>>({});
+  const reportedSafetyReasonRef = useRef<string | null>(null);
 
   const [cameraState, setCameraState] = useState<CameraConnectionStatus>('STOPPED');
+  const [frameRate, setFrameRate] = useState(0);
+  const [invalidCameraFeed, setInvalidCameraFeed] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
+  const [activeStreams, setActiveStreams] = useState<Record<string, MediaStream>>({});
+  const [showCameraSettings, setShowCameraSettings] = useState(false);
   const [showOverlay, setShowOverlay] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
@@ -46,23 +61,11 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
     cameraStateService.setCameraStatus(status, label);
   }, []);
 
-  // Stop camera tracks and release hardware
-  const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => {
-        try {
-          track.stop();
-        } catch {
-          // ignore
-        }
-      });
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    updateCameraStatus('STOPPED', 'No camera active');
-  }, [updateCameraStatus]);
+  const reportSafetyChange = useCallback((reason: string | null) => {
+    if (reportedSafetyReasonRef.current === reason) return;
+    reportedSafetyReasonRef.current = reason;
+    onSafetyChange?.(reason);
+  }, [onSafetyChange]);
 
   // Enumerate video devices
   const refreshDevices = useCallback(async () => {
@@ -73,16 +76,34 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
       const allDevices = await navigator.mediaDevices.enumerateDevices();
       const videoInputs = allDevices.filter((d) => d.kind === 'videoinput');
       setDevices(videoInputs);
-      if (videoInputs.length > 0 && !selectedDeviceId) {
-        setSelectedDeviceId(videoInputs[0].deviceId);
-      }
-    } catch {
-      // Device enumeration not allowed yet
+      const availableIds = new Set(videoInputs.map((device) => device.deviceId));
+      const fallbackId = videoInputs[0]?.deviceId;
+      setSelectedDeviceIds((current) => {
+        const availableSelection = current.filter((id) => availableIds.has(id));
+        return availableSelection.length > 0 ? availableSelection : fallbackId ? [fallbackId] : [];
+      });
+      setSelectedDeviceId((current) => availableIds.has(current) ? current : fallbackId || '');
+    } catch (error: unknown) {
+      setErrorMessage(error instanceof Error ? error.message : 'Could not enumerate camera devices.');
     }
-  }, [selectedDeviceId]);
+  }, []);
 
-  // Start camera stream
-  const startCamera = useCallback(async (preferredDeviceId?: string) => {
+  // Stop every active camera track and release the devices immediately.
+  const stopCamera = useCallback(() => {
+    Object.values(activeStreamsRef.current).forEach((stream) => {
+      stream.getTracks().forEach((track) => track.stop());
+    });
+    activeStreamsRef.current = {};
+    setActiveStreams({});
+    cameraVideoRefs.current.forEach((video) => {
+      video.srcObject = null;
+    });
+    reportSafetyChange('CAMERA_DISCONNECTED');
+    updateCameraStatus('STOPPED', 'No camera active');
+    setFrameRate(0);
+  }, [reportSafetyChange, updateCameraStatus]);
+
+  const startCamera = useCallback(async (requestedDeviceIds: string[] = selectedDeviceIds) => {
     stopCamera();
     setErrorMessage(null);
     updateCameraStatus('INITIALIZING');
@@ -94,37 +115,43 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
     }
 
     try {
-      const deviceIdToUse = preferredDeviceId || selectedDeviceId;
-      const constraints: MediaStreamConstraints = {
-        video: deviceIdToUse
-          ? { deviceId: { exact: deviceIdToUse } }
-          : {
-              facingMode: { ideal: 'environment' }, // Prefer rear camera on mobile
+      const deviceIds = requestedDeviceIds.length > 0
+        ? requestedDeviceIds
+        : [selectedDeviceId].filter(Boolean);
+      if (deviceIds.length === 0) {
+        throw new Error('Select at least one camera before starting the camera feed.');
+      }
+
+      const streams: Record<string, MediaStream> = {};
+      try {
+        for (const deviceId of deviceIds) {
+          streams[deviceId] = await navigator.mediaDevices.getUserMedia({
+            video: {
+              deviceId: { exact: deviceId },
               width: { ideal: 1280 },
               height: { ideal: 720 },
             },
-        audio: false,
-      };
-
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      streamRef.current = stream;
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current?.play().catch(() => {});
-        };
+            audio: false,
+          });
+        }
+      } catch (error: unknown) {
+        Object.values(streams).forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
+        throw error;
       }
-
-      // Determine active device label
-      const activeTrack = stream.getVideoTracks()[0];
-      const activeLabel = activeTrack?.label || 'USB/GigE Vision Sensor';
+      activeStreamsRef.current = streams;
+      setActiveStreams(streams);
+      setSelectedDeviceIds(deviceIds);
+      const primaryDeviceId = deviceIds.includes(selectedDeviceId) ? selectedDeviceId : deviceIds[0];
+      setSelectedDeviceId(primaryDeviceId);
+      const primaryStream = streams[primaryDeviceId];
+      const activeTrack = primaryStream.getVideoTracks()[0];
+      const activeLabel = activeTrack?.label || devices.find((device) => device.deviceId === primaryDeviceId)?.label || 'Camera';
       updateCameraStatus('READY', activeLabel);
+      reportSafetyChange(null);
 
-      // Refresh devices to get friendly labels once permission is granted
-      refreshDevices();
+      await refreshDevices();
     } catch (err: unknown) {
-      const error = err as Error;
+      const error = err instanceof Error ? err : new Error('Failed to initialize camera.');
       if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
         updateCameraStatus('PERMISSION_REQUIRED');
         setErrorMessage('Camera access permission was denied. Please allow camera access in browser.');
@@ -136,40 +163,159 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
         setErrorMessage('Camera is currently in use by another application or tab.');
       } else {
         updateCameraStatus('DISCONNECTED');
-        setErrorMessage(error.message || 'Failed to initialize camera.');
+        setErrorMessage(error.message);
       }
     }
-  }, [selectedDeviceId, stopCamera, updateCameraStatus, refreshDevices]);
+  }, [devices, selectedDeviceId, selectedDeviceIds, stopCamera, updateCameraStatus, refreshDevices, reportSafetyChange]);
 
   // Initial device check
   useEffect(() => {
+    reportSafetyChange('CAMERA_DISCONNECTED');
     refreshDevices();
+    navigator.mediaDevices?.addEventListener('devicechange', refreshDevices);
     return () => {
+      navigator.mediaDevices?.removeEventListener('devicechange', refreshDevices);
       stopCamera();
     };
-  }, [refreshDevices, stopCamera]);
+  }, [refreshDevices, reportSafetyChange, stopCamera]);
 
-  // Handle device change
-  const handleDeviceChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+  useEffect(() => {
+    for (const [deviceId, stream] of Object.entries(activeStreams)) {
+      const video = cameraVideoRefs.current.get(deviceId);
+      if (video && video.srcObject !== stream) {
+        video.srcObject = stream;
+        void video.play().catch((error: unknown) => {
+          setErrorMessage(error instanceof Error ? error.message : 'Could not play the camera stream.');
+        });
+      }
+    }
+  }, [activeStreams]);
+
+  useEffect(() => {
+    const primaryTrack = activeStreams[selectedDeviceId]?.getVideoTracks()[0];
+    if (!primaryTrack) return;
+
+    const handleTrackEnded = () => {
+      updateCameraStatus('DISCONNECTED', 'Camera disconnected');
+      reportSafetyChange('CAMERA_DISCONNECTED');
+    };
+    primaryTrack.addEventListener('ended', handleTrackEnded, { once: true });
+    return () => primaryTrack.removeEventListener('ended', handleTrackEnded);
+  }, [activeStreams, reportSafetyChange, selectedDeviceId, updateCameraStatus]);
+
+  useEffect(() => {
+    if (cameraState !== 'READY' || !activeStreams[selectedDeviceId]) {
+      setFrameRate(0);
+      setInvalidCameraFeed(false);
+      return;
+    }
+
+    const video = videoRef.current;
+    if (!video || typeof video.getVideoPlaybackQuality !== 'function') return;
+
+    const probeCanvas = document.createElement('canvas');
+    probeCanvas.width = 32;
+    probeCanvas.height = 18;
+    const probeContext = probeCanvas.getContext('2d', { willReadFrequently: true });
+    if (!probeContext) {
+      setErrorMessage('Could not verify that the camera is producing usable video frames.');
+      reportSafetyChange('CAMERA_FEED_INVALID');
+      return;
+    }
+
+    let previousFrames = video.getVideoPlaybackQuality().totalVideoFrames;
+    let previousSample = performance.now();
+    const sampleTimer = window.setInterval(() => {
+      const now = performance.now();
+      const frames = video.getVideoPlaybackQuality().totalVideoFrames;
+      const measuredFps = Math.max(0, (frames - previousFrames) * 1000 / (now - previousSample));
+      previousFrames = frames;
+      previousSample = now;
+      setFrameRate(measuredFps);
+
+      let solidGreenFrame = false;
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        probeContext.drawImage(video, 0, 0, probeCanvas.width, probeCanvas.height);
+        const pixels = probeContext.getImageData(0, 0, probeCanvas.width, probeCanvas.height).data;
+        let greenPixels = 0;
+        const colorBuckets = new Set<string>();
+        let minChannel = 255;
+        let maxChannel = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const red = pixels[i];
+          const green = pixels[i + 1];
+          const blue = pixels[i + 2];
+          if (green > 40 && green > red * 1.6 && green > blue * 1.6) greenPixels++;
+          minChannel = Math.min(minChannel, red, green, blue);
+          maxChannel = Math.max(maxChannel, red, green, blue);
+          colorBuckets.add(`${red >> 4},${green >> 4},${blue >> 4}`);
+        }
+        solidGreenFrame =
+          greenPixels / (probeCanvas.width * probeCanvas.height) > 0.95 &&
+          (maxChannel - minChannel < 12 || colorBuckets.size <= 2);
+      }
+
+      setInvalidCameraFeed(solidGreenFrame);
+      reportSafetyChange(
+        measuredFps < 15
+          ? 'FPS_BELOW_15'
+          : solidGreenFrame
+            ? 'CAMERA_FEED_INVALID'
+            : null
+      );
+    }, 1000);
+
+    return () => window.clearInterval(sampleTimer);
+  }, [activeStreams, cameraState, reportSafetyChange, selectedDeviceId]);
+
+  const handlePrimaryDeviceChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newId = e.target.value;
     setSelectedDeviceId(newId);
-    if (cameraState === 'READY') {
-      startCamera(newId);
+    const activeTrack = activeStreams[newId]?.getVideoTracks()[0];
+    if (activeTrack) {
+      updateCameraStatus('READY', activeTrack.label || devices.find((device) => device.deviceId === newId)?.label || 'Camera');
+      reportSafetyChange(null);
+    }
+  };
+
+  const handleDeviceSelection = (deviceId: string, checked: boolean) => {
+    const nextIds = checked
+      ? [...new Set([...selectedDeviceIds, deviceId])]
+      : selectedDeviceIds.filter((id) => id !== deviceId);
+    setSelectedDeviceIds(nextIds);
+    if (!checked && selectedDeviceId === deviceId && nextIds.length > 0) {
+      setSelectedDeviceId(nextIds[0]);
     }
   };
 
   // Snapshot capture
   const handleCaptureSnapshot = () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
+      setErrorMessage('The camera has not produced a usable frame yet.');
+      return;
+    }
 
     const snapCanvas = document.createElement('canvas');
-    snapCanvas.width = video.videoWidth || 1280;
-    snapCanvas.height = video.videoHeight || 720;
-    const ctx = snapCanvas.getContext('2d');
-    if (!ctx) return;
+    snapCanvas.width = video.videoWidth;
+    snapCanvas.height = video.videoHeight;
+    const ctx = snapCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      setErrorMessage('Could not create a canvas for camera frame capture.');
+      return;
+    }
 
     ctx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+    if (onInspectFrame) {
+      const frame = ctx.getImageData(0, 0, snapCanvas.width, snapCanvas.height);
+      onInspectFrame({
+        data: frame.data,
+        width: snapCanvas.width,
+        height: snapCanvas.height,
+      });
+      return;
+    }
+
     const dataUrl = snapCanvas.toDataURL('image/jpeg', 0.92);
 
     if (onSnapshot) {
@@ -290,7 +436,20 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
     >
       {/* Layer 1: HTML5 Video Stream */}
       <video
-        ref={videoRef}
+        ref={(element) => {
+          if (element) {
+            videoRef.current = element;
+            cameraVideoRefs.current.set(selectedDeviceId, element);
+            const stream = activeStreams[selectedDeviceId];
+            if (stream && element.srcObject !== stream) element.srcObject = stream;
+          } else {
+            const previousElement = videoRef.current;
+            if (previousElement && cameraVideoRefs.current.get(selectedDeviceId) === previousElement) {
+              cameraVideoRefs.current.delete(selectedDeviceId);
+            }
+            videoRef.current = null;
+          }
+        }}
         autoPlay
         playsInline
         muted
@@ -299,11 +458,46 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
         }`}
       />
 
+      {Object.entries(activeStreams)
+        .filter(([deviceId]) => deviceId !== selectedDeviceId)
+        .map(([deviceId, stream]) => (
+          <div key={deviceId} className="absolute right-3 top-14 z-20 w-36 overflow-hidden rounded border border-white/40 bg-black/80 shadow-lg sm:w-48">
+            <video
+              ref={(element) => {
+                if (element) {
+                  cameraVideoRefs.current.set(deviceId, element);
+                  if (element.srcObject !== stream) element.srcObject = stream;
+                } else {
+                  const current = cameraVideoRefs.current.get(deviceId);
+                  if (current) cameraVideoRefs.current.delete(deviceId);
+                }
+              }}
+              autoPlay
+              playsInline
+              muted
+              className="aspect-video w-full object-cover"
+              aria-label={`Live preview: ${devices.find((device) => device.deviceId === deviceId)?.label || 'Camera'}`}
+            />
+            <div className="truncate px-2 py-1 text-[10px] font-mono text-white">
+              {devices.find((device) => device.deviceId === deviceId)?.label || 'Camera preview'}
+            </div>
+          </div>
+        ))}
+
       {/* Layer 2: Canvas HUD Overlay */}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 w-full h-full pointer-events-none z-10"
       />
+
+      {invalidCameraFeed && cameraState === 'READY' && (
+        <div role="alert" className="absolute inset-x-4 top-16 z-20 rounded border-2 border-[#991B1B] bg-[#DC2626]/95 px-4 py-3 text-center font-bold text-white shadow-lg">
+          CAMERA FEED IS SOLID GREEN
+          <div className="mt-1 text-xs font-medium">
+            The DroidCam client preview is working, but its virtual-camera output is sending green frames to this browser. Start or enable DroidCam's virtual camera output, then stop and restart the camera here.
+          </div>
+        </div>
+      )}
 
       {/* Layer 3: Camera State Machine Display (When camera not actively rendering) */}
       {cameraState !== 'READY' && (
@@ -330,7 +524,7 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
               <Button
                 variant="default"
                 size="sm"
-                onClick={() => startCamera()}
+                onClick={() => void startCamera(selectedDeviceIds)}
                 className="mt-2 text-xs font-semibold gap-1.5"
               >
                 <Camera size={14} />
@@ -351,7 +545,7 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
               <Button
                 variant="default"
                 size="sm"
-                onClick={() => startCamera()}
+                onClick={() => void startCamera(selectedDeviceIds)}
                 className="mt-2 text-xs font-semibold gap-1.5"
               >
                 <RotateCcw size={14} />
@@ -392,7 +586,7 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
               <Button
                 variant="default"
                 size="sm"
-                onClick={() => startCamera()}
+                onClick={() => void startCamera(selectedDeviceIds)}
                 className="mt-2 text-xs font-semibold"
               >
                 Retry Stream
@@ -414,7 +608,7 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
               <Button
                 variant="default"
                 size="sm"
-                onClick={() => startCamera()}
+                onClick={() => void startCamera(selectedDeviceIds)}
                 className="mt-2 text-xs font-semibold gap-1.5"
               >
                 <Play size={14} />
@@ -430,25 +624,89 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
         </div>
       )}
 
+      {showCameraSettings && (
+        <div className="absolute left-3 top-12 z-30 max-h-[75%] w-[min(22rem,calc(100%-1.5rem))] overflow-y-auto rounded border border-[#D9DEE5] bg-white p-3 text-[#0F172A] shadow-xl">
+          <div className="mb-2 flex items-center justify-between">
+            <strong className="text-xs">Camera settings</strong>
+            <Button variant="ghost" size="sm" onClick={() => setShowCameraSettings(false)} className="h-6 px-2 text-xs">
+              Close
+            </Button>
+          </div>
+          <p className="mb-2 text-[11px] text-[#475569]">
+            Select one camera or several to preview at once. Inspection runs on the selected primary camera.
+          </p>
+          <div className="max-h-36 space-y-1 overflow-y-auto">
+            {devices.map((device, index) => (
+              <label key={device.deviceId || index} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-[#F5F7FA]">
+                <input
+                  type="checkbox"
+                  checked={selectedDeviceIds.includes(device.deviceId)}
+                  onChange={(event) => handleDeviceSelection(device.deviceId, event.target.checked)}
+                />
+                <span className="truncate">{device.label || `Camera ${index + 1}`}</span>
+                {activeStreams[device.deviceId] && <span className="ml-auto shrink-0 text-[10px] font-semibold text-[#15803D]">LIVE</span>}
+              </label>
+            ))}
+            {devices.length === 0 && (
+              <p className="px-2 py-2 text-xs text-[#64748B]">No camera devices found. Connect a webcam and refresh the list.</p>
+            )}
+          </div>
+          <div className="mt-2 flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => void refreshDevices()} className="h-7 flex-1 text-[11px]">
+              Refresh device list
+            </Button>
+            <Button
+              size="sm"
+              disabled={selectedDeviceIds.length === 0}
+              onClick={() => void startCamera(selectedDeviceIds)}
+              className="h-7 flex-1 text-[11px]"
+            >
+              Apply selection
+            </Button>
+          </div>
+          <div className="mt-3 border-t border-[#D9DEE5] pt-2">
+            <strong className="text-[11px]">Use your phone camera</strong>
+            <ol className="mt-1 list-decimal space-y-1 pl-4 text-[10px] leading-relaxed text-[#475569]">
+              <li>Install a phone-to-webcam app and its Windows companion (for example, Camo or DroidCam).</li>
+              <li>Connect the phone over USB or the same Wi-Fi network; choose the rear camera in its companion app.</li>
+              <li>Refresh the device list, select the new virtual webcam, then apply the selection.</li>
+            </ol>
+            <p className="mt-1 text-[10px] text-[#64748B]">
+              This uses a Windows virtual webcam; opening this laptop-local site directly on a phone needs a separately configured HTTPS/WebRTC setup.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Layer 4: Overlay Controls Bar (Top & Bottom) */}
       <div className="relative z-20 flex items-center justify-between p-3 bg-gradient-to-b from-black/70 to-transparent text-white">
         {/* Device Selector */}
         <div className="flex items-center gap-2">
-          <select
-            value={selectedDeviceId}
-            onChange={handleDeviceChange}
-            className="bg-black/60 border border-white/20 text-white text-[11px] font-sans px-2.5 py-1 rounded-[3px] focus:outline-none focus:ring-1 focus:ring-[#1D4ED8] max-w-[180px] sm:max-w-[240px] truncate"
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowCameraSettings((open) => !open)}
+            aria-expanded={showCameraSettings}
+            className="h-7 gap-1 bg-black/60 px-2 text-[11px] text-white hover:bg-black/80 hover:text-white"
           >
-            {devices.length === 0 ? (
-              <option value="">Default Vision Sensor</option>
-            ) : (
-              devices.map((d, i) => (
-                <option key={d.deviceId || i} value={d.deviceId}>
-                  {d.label || `Camera ${i + 1}`}
+            <Camera size={12} />
+            Cameras ({selectedDeviceIds.length})
+          </Button>
+
+          {cameraState === 'READY' && Object.keys(activeStreams).length > 1 && (
+            <select
+              aria-label="Primary AI inspection camera"
+              value={selectedDeviceId}
+              onChange={handlePrimaryDeviceChange}
+              className="max-w-[150px] truncate rounded-[3px] border border-white/20 bg-black/60 px-2 py-1 font-sans text-[11px] text-white"
+            >
+              {Object.keys(activeStreams).map((deviceId, index) => (
+                <option key={deviceId} value={deviceId}>
+                  {devices.find((device) => device.deviceId === deviceId)?.label || `Camera ${index + 1}`}
                 </option>
-              ))
-            )}
-          </select>
+              ))}
+            </select>
+          )}
 
           {cameraState === 'READY' && (
             <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] bg-[#15803D]/80 border border-[#86EFAC]/40 text-[9px] font-mono text-white font-bold">
@@ -474,11 +732,11 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
             <Button
               variant="default"
               size="sm"
-              onClick={() => startCamera()}
+              onClick={() => void startCamera(selectedDeviceIds)}
               className="h-7 text-xs gap-1"
             >
               <Play size={12} />
-              <span className="hidden sm:inline">Start</span>
+              <span className="hidden sm:inline">Start {selectedDeviceIds.length > 1 ? 'Cameras' : 'Camera'}</span>
             </Button>
           )}
 
@@ -487,13 +745,34 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
               variant="outline"
               size="sm"
               onClick={handleCaptureSnapshot}
+              disabled={isInspecting || safetyInterlocked || frameRate < 15 || invalidCameraFeed}
               className="h-7 text-xs gap-1 bg-black/60 border-white/20 text-white hover:bg-black/80 hover:text-white"
-              title="Capture inspection snapshot"
+              title={invalidCameraFeed
+                ? 'Inspection disabled: restore a valid camera image'
+                : safetyInterlocked || frameRate < 15
+                  ? 'Inspection disabled: restore camera operation to at least 15 FPS'
+                : onInspectFrame
+                  ? 'Run AI inspection and record this part'
+                  : 'Capture inspection snapshot'}
             >
-              <Camera size={12} />
-              <span className="hidden sm:inline">Snapshot</span>
+              {isInspecting ? <Loader2 size={12} className="animate-spin" /> : <Camera size={12} />}
+              <span className="hidden sm:inline">
+                {isInspecting ? 'Inspecting…' : onInspectFrame ? 'Inspect Part' : 'Snapshot'}
+              </span>
             </Button>
           )}
+
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setShowCameraSettings((open) => !open)}
+            aria-label={showCameraSettings ? 'Close camera settings' : 'Open camera settings'}
+            aria-pressed={showCameraSettings}
+            className={`h-7 w-7 text-white hover:bg-white/10 ${showCameraSettings ? 'text-[#60A5FA]' : ''}`}
+            title="Camera settings"
+          >
+            <Camera size={14} />
+          </Button>
 
           <Button
             variant="ghost"
@@ -523,10 +802,12 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
       <div className="relative z-20 flex items-center justify-between p-2.5 bg-gradient-to-t from-black/80 to-transparent text-[11px] font-mono text-white/80">
         <div className="flex items-center gap-3">
           <span>RES: 1280×720</span>
-          <span>FPS: {cameraState === 'READY' ? '30.0' : '0.0'}</span>
+          <span>FPS: {cameraState === 'READY' ? frameRate.toFixed(1) : '0.0'}</span>
         </div>
         <div>
-          <span>FACING: REAR/ENVIRONMENT</span>
+          <span>
+            FACING: {activeStreams[selectedDeviceId]?.getVideoTracks()[0]?.getSettings().facingMode?.toUpperCase() || 'DEVICE DEFAULT'}
+          </span>
         </div>
       </div>
     </div>

@@ -10,8 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.models.inspection import InspectionLog
+from app.models.evidence import InspectionEvidence
 from app.models.defect import InspectionDefect
 from app.models.rejection import VendorDebitNote
+from app.services.evidence_service import decode_evidence, evidence_hash
 from app.repositories.inspection import InspectionRepository
 from app.repositories.batch import BatchRepository
 from app.services.quality_service import QualityService
@@ -68,6 +70,11 @@ class InspectionService:
                 line_action="HOLD_REVERT_READY"
             )
 
+        # Decode and validate supplied evidence before any physical rejection command.
+        if bool(req.frame_jpeg_base64) != bool(req.mask_png_base64):
+            raise FabriScanException("Frame and segmentation mask must be submitted together", "INVALID_EVIDENCE", 422)
+        frame = decode_evidence(req.frame_jpeg_base64, b"\xff\xd8\xff") if req.frame_jpeg_base64 else None
+        mask = decode_evidence(req.mask_png_base64, b"\x89PNG\r\n\x1a\n") if req.mask_png_base64 else None
         # 3. Decision Evaluation & Rejection Coordination (Critical Path)
         should_reject, overall_severity, line_action = QualityService.evaluate_panel_decision(
             req.defects_detected
@@ -91,6 +98,9 @@ class InspectionService:
             "inspection_id": str(inspection_uuid),
             "batch_id": req.batch_id,
             "station_id": req.station_id,
+            "panel_serial_id": req.panel_serial_id,
+            "frame_sha256": evidence_hash(frame) if frame else None,
+            "mask_sha256": evidence_hash(mask) if mask else None,
             "conveyor_speed_mps": req.conveyor_speed_mps,
             "timestamp": to_utc(req.frame_timestamp).isoformat(),
             "rejection_actuated": is_rejected,
@@ -114,6 +124,7 @@ class InspectionService:
             timestamp=to_utc(req.frame_timestamp),
             batch_id=req.batch_id,
             station_id=req.station_id,
+            panel_serial_id=req.panel_serial_id,
             conveyor_speed_mps=req.conveyor_speed_mps,
             rejection_actuated=is_rejected,
             overall_severity=overall_severity,
@@ -142,6 +153,15 @@ class InspectionService:
             defects_entities.append(defect)
 
         await self.insp_repo.create(inspection, defects_entities)
+        if frame is not None and mask is not None:
+            self.session.add(InspectionEvidence(
+                inspection_id=inspection_uuid,
+                frame_jpeg=frame,
+                mask_png=mask,
+                frame_sha256=evidence_hash(frame),
+                mask_sha256=evidence_hash(mask)
+            ))
+            await self.session.flush()
 
         # 6. Concurrency-Safe Atomic Batch Counters Increment
         await self.batch_repo.atomic_increment_counters(

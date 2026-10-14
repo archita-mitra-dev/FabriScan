@@ -16,6 +16,8 @@ export const RecentInspections: React.FC<RecentInspectionsProps> = ({
   activeId,
   className,
 }) => {
+  const latestInspections = inspections.slice(0, 5);
+
   const formatLocalTime = (isoString?: string) => {
     if (!isoString) return '—';
     try {
@@ -53,7 +55,7 @@ export const RecentInspections: React.FC<RecentInspectionsProps> = ({
         </div>
         <div className="flex items-center gap-2">
           <span className="font-mono text-[0.625rem] text-[#64748B]">
-            STORE BUFFER: {inspections.length}
+            LATEST {latestInspections.length}
           </span>
         </div>
       </div>
@@ -82,13 +84,18 @@ export const RecentInspections: React.FC<RecentInspectionsProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#D9DEE5] bg-white">
-              {inspections.slice(0, 10).map((record) => {
+              {latestInspections.map((record) => {
                 const isSelected = activeId === record.id;
                 const isGood = record.verdict === 'GOOD';
+                const noTargetDefect = record.verdict === 'NO_TARGET_DEFECT';
                 const defectText =
                   record.defects && record.defects.length > 0
                     ? record.defects.map((d) => d.class).join(', ')
-                    : 'NONE';
+                    : record.closestDefect
+                      ? `Closest: ${record.closestDefect.class} (${(record.closestDefect.confidence * 100).toFixed(1)}%)`
+                      : noTargetDefect
+                        ? 'REINSPECT FOR MATCH'
+                        : 'NONE';
 
                 return (
                   <tr
@@ -109,9 +116,11 @@ export const RecentInspections: React.FC<RecentInspectionsProps> = ({
                     <td className="px-3 py-2.5">
                       <span
                         className={`inline-block px-1.5 py-0.5 rounded-[0.125rem] text-[0.625rem] font-medium ${
-                          !isGood
+                          record.verdict === 'NOT_GOOD'
                             ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]'
-                            : 'text-[#64748B]'
+                            : noTargetDefect
+                              ? 'bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]'
+                              : 'text-[#64748B]'
                         }`}
                       >
                         {defectText}
@@ -122,10 +131,16 @@ export const RecentInspections: React.FC<RecentInspectionsProps> = ({
                         className={`inline-block px-2 py-0.5 rounded-[0.125rem] text-[0.625rem] font-bold uppercase ${
                           isGood
                             ? 'bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]'
-                            : 'bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA]'
+                            : noTargetDefect
+                              ? 'bg-[#DBEAFE] text-[#1E40AF] border border-[#BFDBFE]'
+                              : 'bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA]'
                         }`}
                       >
-                        {record.verdict}
+                        {noTargetDefect
+                          ? record.closestDefect
+                            ? `CLOSEST: ${record.closestDefect.class}`
+                            : 'REINSPECT'
+                          : record.verdict.replace('_', ' ')}
                       </span>
                     </td>
                   </tr>

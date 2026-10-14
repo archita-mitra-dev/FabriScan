@@ -2,8 +2,17 @@
 Specification: MSIL-FS-SRS-2026-V1.0 Section 5.3: POST /api/v1/inspections/record.
 """
 
+import base64
+import hashlib
+import io
+import json
+from uuid import UUID
 import pytest
 from httpx import AsyncClient
+from PIL import Image as PILImage
+from sqlalchemy import select
+from app.models.audit import AuditEvent
+from app.models.evidence import InspectionEvidence
 
 
 @pytest.mark.asyncio
@@ -174,6 +183,71 @@ async def test_query_inspections_and_detail(client: AsyncClient, seed_data):
     assert detail_res.json()["total_defects_count"] == 1
     assert len(detail_res.json()["defects"]) == 1
 
+
+@pytest.mark.asyncio
+async def test_panel_evidence_is_audited_and_retrievable(client: AsyncClient, seed_data, db_session):
+    def encode_image(image_format):
+        image = PILImage.new('RGB', (4, 3), color='white')
+        output = io.BytesIO()
+        image.save(output, format=image_format)
+        return output.getvalue()
+
+    frame = encode_image('JPEG')
+    mask = encode_image('PNG')
+    inspection_id = '83c6d620-ed87-410f-9994-c9d57c0c3410'
+    payload = {
+        'inspection_id': inspection_id,
+        'panel_serial_id': 'MF-2026-10-00100',
+        'station_id': 'STATION-MANESAR-PS04',
+        'batch_id': 'BATCH-STEEL-TATA-9941A',
+        'conveyor_speed_mps': 0.85,
+        'defects_detected': [{
+            'defect_class': 'scratches', 'confidence': 0.95,
+            'surface_area_mm2': 12.0, 'severity': 'CRITICAL',
+            'bbox_normalized': [0.1, 0.1, 0.1, 0.1]
+        }],
+        'rejection_actuated': False,
+        'frame_timestamp': '2026-09-27T22:15:30.124Z',
+        'frame_jpeg_base64': base64.b64encode(frame).decode(),
+        'mask_png_base64': base64.b64encode(mask).decode(),
+    }
+    response = await client.post('/api/v1/inspections/record', json=payload)
+    assert response.status_code == 201, response.text
+    detail = await client.get(f'/api/v1/inspections/{inspection_id}')
+    assert detail.json()['panel_serial_id'] == payload['panel_serial_id']
+    for kind, content in [('frame', frame), ('mask', mask)]:
+        image_response = await client.get(f'/api/v1/inspections/{inspection_id}/evidence/{kind}')
+        assert image_response.status_code == 200
+        assert image_response.content == content
+        assert image_response.headers['X-Content-SHA256'] == hashlib.sha256(content).hexdigest()
+
+    stored = await db_session.get(InspectionEvidence, UUID(inspection_id))
+    assert stored.frame_sha256 == hashlib.sha256(frame).hexdigest()
+    assert stored.mask_sha256 == hashlib.sha256(mask).hexdigest()
+    audit = (await db_session.execute(select(AuditEvent).where(AuditEvent.resource_id == inspection_id))).scalars().first()
+    assert audit is not None
+    audited = json.loads(audit.payload_canonical_json)
+    assert audited['panel_serial_id'] == payload['panel_serial_id']
+    assert audited['frame_sha256'] == stored.frame_sha256
+    assert audited['mask_sha256'] == stored.mask_sha256
+    retry = await client.post('/api/v1/inspections/record', json=payload)
+    assert retry.status_code == 201
+    count = (await client.get('/api/v1/batches/BATCH-STEEL-TATA-9941A/metrics')).json()
+    assert count['total_inspected'] == 1
+@pytest.mark.asyncio
+async def test_incomplete_evidence_is_rejected(client: AsyncClient, seed_data):
+    payload = {
+        'station_id': 'STATION-MANESAR-PS04',
+        'batch_id': 'BATCH-STEEL-TATA-9941A',
+        'conveyor_speed_mps': 0,
+        'defects_detected': [],
+        'rejection_actuated': False,
+        'frame_timestamp': '2026-09-27T22:15:30.124Z',
+        'frame_jpeg_base64': base64.b64encode(b'\xff\xd8\xffpayload').decode(),
+    }
+    response = await client.post('/api/v1/inspections/record', json=payload)
+    assert response.status_code == 422
+    assert response.json()['error']['code'] == 'INVALID_EVIDENCE'
 
 @pytest.mark.asyncio
 async def test_supervisor_override(client: AsyncClient, seed_data, auth_headers):

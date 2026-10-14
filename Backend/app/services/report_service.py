@@ -5,6 +5,9 @@ Uses ReportLab to build deterministic ISO/IATF 16949 aligned PDF reports.
 
 import io
 import re
+from xml.sax.saxutils import escape
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import Image, KeepTogether, PageBreak
 from pathlib import Path
 from typing import Optional, Tuple
 from sqlalchemy import select, func
@@ -17,6 +20,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from app.models.batch import BatchRecord
 from app.models.supplier import Supplier
 from app.models.inspection import InspectionLog
+from app.models.evidence import InspectionEvidence
 from app.models.defect import InspectionDefect
 from app.models.rejection import VendorDebitNote
 from app.services.quality_service import QualityService
@@ -72,6 +76,13 @@ class ReportService:
             .group_by(InspectionDefect.defect_class, InspectionDefect.severity)
         )
         defect_rows = (await self.session.execute(defect_breakdown_stmt)).all()
+        evidence_rows = (await self.session.execute(
+            select(InspectionLog, InspectionEvidence)
+            .join(InspectionEvidence, InspectionEvidence.inspection_id == InspectionLog.inspection_id)
+            .where(InspectionLog.batch_id == batch_id, InspectionLog.rejection_actuated.is_(True))
+            .order_by(InspectionLog.timestamp.desc())
+            .limit(10)
+        )).all()
 
         # 5. Build ReportLab PDF
         buffer = io.BytesIO()
@@ -220,6 +231,22 @@ class ReportService:
         ]))
         story.append(defect_table)
         story.append(Spacer(1, 16))
+        if evidence_rows:
+            story.append(Paragraph("REJECTED PANEL PHOTOGRAPHIC EVIDENCE (LATEST 10)", section_style))
+            for inspection, evidence in evidence_rows:
+                frame = ImageReader(io.BytesIO(evidence.frame_jpeg))
+                mask = ImageReader(io.BytesIO(evidence.mask_png))
+                frame_w, frame_h = frame.getSize()
+                mask_w, mask_h = mask.getSize()
+                frame_scale = min(235 / frame_w, 150 / frame_h)
+                mask_scale = min(235 / mask_w, 150 / mask_h)
+                story.append(KeepTogether([
+                    Paragraph(f"<b>Panel:</b> {escape(inspection.panel_serial_id or str(inspection.inspection_id))} &nbsp; <b>Captured (IST):</b> {escape(format_display_ist(inspection.timestamp))}<br/><b>Inspection ID:</b> {inspection.inspection_id}<br/><b>Inspection audit SHA-256:</b> {inspection.sha256_hash}", body_style),
+                    Table([[Image(io.BytesIO(evidence.frame_jpeg), width=frame_w * frame_scale, height=frame_h * frame_scale),
+                            Image(io.BytesIO(evidence.mask_png), width=mask_w * mask_scale, height=mask_h * mask_scale)]], colWidths=[260, 260]),
+                    Paragraph(f"Frame SHA-256: {evidence.frame_sha256}<br/>Mask SHA-256: {evidence.mask_sha256}", body_style),
+                    Spacer(1, 12),
+                ]))
 
         # Audit Integrity & Signatures
         audit_payload = {

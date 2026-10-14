@@ -11,6 +11,7 @@ export function useInspectionStream() {
     inspected: 0,
     good: 0,
     rejected: 0,
+    noTargetDefect: 0,
     firstTimeRightPct: 100,
     partsPerMillionDefective: 0,
   });
@@ -40,7 +41,13 @@ export function useInspectionStream() {
   const currentPart = recentInspections[0] || null;
 
   const state: LiveInspectionState = {
-    currentPhase: currentPart ? (currentPart.verdict === 'GOOD' ? 'ACCEPTED' : 'REJECTED') : 'SCANNING',
+    currentPhase: currentPart
+      ? currentPart.verdict === 'GOOD'
+        ? 'ACCEPTED'
+        : currentPart.verdict === 'NOT_GOOD'
+          ? 'REJECTED'
+          : 'NO_TARGET_DEFECT'
+      : 'SCANNING',
     phaseProgressPct: currentPart ? 100 : 0,
     lineStatus: isInspecting ? 'RUNNING' : 'READY',
     cameraStatus: cameraStatus === 'READY' ? 'RUNNING' : cameraStatus === 'DISCONNECTED' ? 'DISCONNECTED' : 'READY',

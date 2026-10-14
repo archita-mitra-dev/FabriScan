@@ -21,7 +21,10 @@ class InspectionRecordRequest(BaseModel):
     rejection_actuated: bool = Field(..., description="Whether hardware pneumatic ejection was tripped")
     frame_timestamp: datetime = Field(..., description="High-resolution ISO acquisition timestamp")
     inspection_id: Optional[UUID] = Field(None, description="Optional client-side UUID for idempotency deduplication")
-    image_blob_uri: Optional[str] = Field(None, description="Evidence URI reference for the captured frame")
+    panel_serial_id: Optional[str] = Field(None, min_length=1, max_length=128)
+    frame_jpeg_base64: Optional[str] = Field(None, max_length=3_000_000, description="Captured JPEG, base64 encoded")
+    mask_png_base64: Optional[str] = Field(None, max_length=3_000_000, description="Union binary segmentation mask PNG, base64 encoded")
+    image_blob_uri: Optional[str] = Field(None, description="Legacy evidence URI reference")
 
     @field_validator("frame_timestamp", mode="before")
     @classmethod
@@ -46,6 +49,7 @@ class InspectionDetailResponse(BaseModel):
     timestamp: datetime
     batch_id: str
     station_id: str
+    panel_serial_id: Optional[str] = None
     conveyor_speed_mps: float
     rejection_actuated: bool
     overall_severity: str

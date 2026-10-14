@@ -3,6 +3,7 @@ import {
   queryInspections,
   subscribe,
   InspectionRecord,
+  InspectionVerdict,
   DefectClass,
   DefectSeverity,
 } from '../../services/inspectionStore';
@@ -24,6 +25,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
+  ShieldAlert,
   AlertTriangle,
 } from 'lucide-react';
 
@@ -40,7 +42,7 @@ interface DefectRow {
   confidence: number | null;
   areaMm2: number | null;
   severity: string;
-  verdict: 'GOOD' | 'NOT_GOOD';
+  verdict: InspectionVerdict;
   reviewedBy: string;
   fullRecord: InspectionRecord;
   bbox?: { x: number; y: number; width: number; height: number };
@@ -145,8 +147,10 @@ export const Defects: React.FC = () => {
           partType: rec.partType,
           scannerId: rec.scannerId || 'GigE-CAM-01',
           stationId: rec.stationId || 'ST-04',
-          defectClass: 'NONE',
-          confidence: null,
+          defectClass: rec.closestDefect
+            ? `Closest: ${rec.closestDefect.class}`
+            : 'NONE',
+          confidence: rec.closestDefect?.confidence ?? null,
           areaMm2: null,
           severity: 'NONE',
           verdict: rec.verdict,
@@ -429,6 +433,7 @@ export const Defects: React.FC = () => {
               <option value="ALL">All Verdicts</option>
               <option value="GOOD">GOOD (Accepted)</option>
               <option value="NOT_GOOD">NOT GOOD (Rejected)</option>
+              <option value="NO_TARGET_DEFECT">BELOW THRESHOLD / CLOSEST MATCH</option>
             </select>
           </div>
         </div>
@@ -636,6 +641,7 @@ export const Defects: React.FC = () => {
                 ) : (
                   paginatedRows.map((row) => {
                     const isGood = row.verdict === 'GOOD';
+                    const noTargetDefect = row.verdict === 'NO_TARGET_DEFECT';
                     const hasDefect = row.defectClass !== 'NONE';
 
                     return (
@@ -698,10 +704,16 @@ export const Defects: React.FC = () => {
                             className={`px-2 py-0.5 rounded-[2px] text-[10px] font-bold uppercase ${
                               isGood
                                 ? 'bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]'
-                                : 'bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA]'
+                                : noTargetDefect
+                                  ? 'bg-[#DBEAFE] text-[#1E40AF] border border-[#BFDBFE]'
+                                  : 'bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA]'
                             }`}
                           >
-                            {row.verdict}
+                            {row.verdict === 'NO_TARGET_DEFECT'
+                              ? row.fullRecord.closestDefect
+                                ? `CLOSEST: ${row.fullRecord.closestDefect.class}`
+                                : 'REINSPECT'
+                              : row.verdict.replace('_', ' ')}
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-right text-[#64748B] whitespace-nowrap">
@@ -762,10 +774,16 @@ export const Defects: React.FC = () => {
                     className={`px-2.5 py-0.5 rounded-[3px] text-xs font-mono font-bold uppercase ${
                       activeRecord.verdict === 'GOOD'
                         ? 'bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]'
-                        : 'bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA]'
+                        : activeRecord.verdict === 'NO_TARGET_DEFECT'
+                          ? 'bg-[#DBEAFE] text-[#1E40AF] border border-[#BFDBFE]'
+                          : 'bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA]'
                     }`}
                   >
-                    {activeRecord.verdict}
+                    {activeRecord.verdict === 'NO_TARGET_DEFECT'
+                      ? activeRecord.closestDefect
+                        ? `CLOSEST: ${activeRecord.closestDefect.class}`
+                        : 'REINSPECT'
+                      : activeRecord.verdict.replace('_', ' ')}
                   </span>
                 </div>
                 <SheetTitle className="text-xl font-bold text-[#0F172A] font-mono mt-1">
@@ -777,12 +795,30 @@ export const Defects: React.FC = () => {
               </SheetHeader>
 
               {/* Status Banner */}
-              {activeRecord.verdict === 'GOOD' ? (
+              {activeRecord.verdict === 'NO_TARGET_DEFECT' ? (
+                <div role="status" className="bg-[#EFF6FF] border border-[#BFDBFE] p-3 rounded-[4px] flex items-center gap-2.5 text-[#1E40AF]">
+                  <ShieldAlert size={20} className="shrink-0" />
+                  <div>
+                    <strong className="block font-mono text-xs uppercase">
+                      {activeRecord.closestDefect
+                        ? `CLOSEST MODEL MATCH: ${activeRecord.closestDefect.class}`
+                        : 'NO CLOSEST MATCH SAVED — REINSPECT'}
+                    </strong>
+                    <span className="text-[11px]">
+                      {activeRecord.closestDefect
+                        ? activeRecord.closestDefect.confidence < activeRecord.closestDefect.threshold
+                          ? `Closest class score ${(activeRecord.closestDefect.confidence * 100).toFixed(1)}%, below the ${(activeRecord.closestDefect.threshold * 100).toFixed(0)}% threshold. Suggested class only; not a confirmed defect.`
+                          : `Top class score ${(activeRecord.closestDefect.confidence * 100).toFixed(1)}%, but no valid segmented defect passed inspection. Suggested class only; not a confirmed defect.`
+                        : 'This older record has no saved class scores. Reinspect a live frame to get the closest model match.'}
+                    </span>
+                  </div>
+                </div>
+              ) : activeRecord.verdict === 'GOOD' ? (
                 <div className="bg-[#F0FDF4] border border-[#BBF7D0] p-3 rounded-[4px] flex items-center gap-2.5 text-[#15803D]">
                   <ShieldCheck size={20} className="shrink-0" />
                   <div>
                     <strong className="block font-mono text-xs uppercase">ACCEPTED - CLEARED</strong>
-                    <span className="text-[11px] text-[#166534]">No surface defect exceeding tolerance. Approved for assembly.</span>
+                    <span className="text-[11px] text-[#166534]">This result was explicitly verified and accepted.</span>
                   </div>
                 </div>
               ) : (
@@ -823,7 +859,9 @@ export const Defects: React.FC = () => {
 
                 {(!activeRecord.defects || activeRecord.defects.length === 0) ? (
                   <div className="p-4 border border-[#D9DEE5] rounded-[3px] bg-white text-center text-[#64748B] font-mono text-xs">
-                    Zero defects logged for this inspection event.
+                    {activeRecord.closestDefect
+                      ? `Closest class suggestion: ${activeRecord.closestDefect.class} (${(activeRecord.closestDefect.confidence * 100).toFixed(1)}%). This is not a confirmed defect.`
+                      : 'No closest-class score was saved. Reinspect a live frame for the closest model match.'}
                   </div>
                 ) : (
                   activeRecord.defects.map((def, idx) => (

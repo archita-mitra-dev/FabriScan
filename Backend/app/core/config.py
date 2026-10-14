@@ -2,10 +2,19 @@
 Utilizes Pydantic Settings v2.
 """
 
-from typing import List, Union
+import json
+from typing import Annotated, List, Union
 from pathlib import Path
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+_DEFAULT_CORS_ORIGINS = [
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:5173",
+]
 
 
 class Settings(BaseSettings):
@@ -62,9 +71,7 @@ class Settings(BaseSettings):
     PER_DEFECT_PENALTY_INR: float = Field(default=750.0, description="Per-defective-part recovery charge in INR")
 
     # CORS
-    CORS_ORIGINS: List[str] = Field(
-        default=["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000", "http://127.0.0.1:5173"]
-    )
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = Field(default=_DEFAULT_CORS_ORIGINS)
 
     # Logging
     LOG_LEVEL: str = Field(default="INFO")
@@ -72,11 +79,25 @@ class Settings(BaseSettings):
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
-        if isinstance(v, str) and not v.startswith("["):
-            return [i.strip() for i in v.split(",") if i.strip()]
-        elif isinstance(v, list):
+        if isinstance(v, str):
+            value = v.strip()
+            if not value:
+                return _DEFAULT_CORS_ORIGINS.copy()
+            if value.startswith("["):
+                try:
+                    origins = json.loads(value)
+                except json.JSONDecodeError as exc:
+                    raise ValueError("CORS_ORIGINS must be comma-separated values or a JSON array") from exc
+                if not isinstance(origins, list) or not all(
+                    isinstance(origin, str) and origin.strip() for origin in origins
+                ):
+                    raise ValueError("CORS_ORIGINS JSON array must contain non-empty strings")
+                return [origin.strip() for origin in origins]
+            origins = [origin.strip() for origin in value.split(",") if origin.strip()]
+            return origins or _DEFAULT_CORS_ORIGINS.copy()
+        if isinstance(v, list):
             return v
-        return ["*"]
+        raise ValueError("CORS_ORIGINS must be a comma-separated string or a list of origins")
 
     @property
     def reports_dir(self) -> Path:

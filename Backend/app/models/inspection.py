@@ -28,6 +28,7 @@ class InspectionLog(Base):
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     batch_id: Mapped[str] = mapped_column(String(64), ForeignKey("batch_records.batch_id"), nullable=False, index=True)
     station_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    panel_serial_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
     conveyor_speed_mps: Mapped[float] = mapped_column(Numeric(6, 3), nullable=False)
     rejection_actuated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     overall_severity: Mapped[str] = mapped_column(String(16), default="NONE", nullable=False, index=True)

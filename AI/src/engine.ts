@@ -539,7 +539,7 @@ export class FabriScanAIEngine {
       try {
         inferenceOutputs = await this.inference.infer(
           planarTensor,
-          this.config.timeoutMs ?? 150
+          this.config.timeoutMs ?? 10000
         );
       } catch (err: any) {
         const elapsed = performance.now() - overallStart;
@@ -679,6 +679,9 @@ export class FabriScanAIEngine {
 
       const postprocessTime = performance.now() - postStart;
       const totalProcessingTime = performance.now() - overallStart;
+      const closestDefect = finalDefects.length === 0
+        ? this.postprocessor.getClosestCandidate(inferenceOutputs.output0)
+        : undefined;
 
       this.diagnostics.recordLatency(totalProcessingTime);
 
@@ -706,6 +709,12 @@ export class FabriScanAIEngine {
         frameId,
         inspectionState,
         defects: finalDefects,
+        closestDefect: closestDefect
+          ? {
+              className: closestDefect.className,
+              confidence: Math.round(closestDefect.confidence * 10000) / 10000
+            }
+          : undefined,
         totalDefects: finalDefects.length,
         rejected: decision.rejected,
         severity: decision.overallSeverity,
@@ -741,4 +750,3 @@ export class FabriScanAIEngine {
     this.diagnostics.reset();
   }
 }
-

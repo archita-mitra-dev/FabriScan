@@ -1,6 +1,7 @@
 import { UserProfile } from '@/types/user';
 import { MOCK_USERS, DEFAULT_USER } from '@/data/mockUsers';
 import { userStore, toUserProfile } from '@/services/userStore';
+import { clearAccessToken, loginWithBackend } from '@/services/apiClient';
 
 const STORAGE_KEY = 'fabriscan_user_session';
 
@@ -60,8 +61,27 @@ export class AuthService {
   }
 
   async loginWithCredentials(identifier: string, rawPassword: string): Promise<UserProfile> {
-    const profile = await userStore.authenticate(identifier, rawPassword);
-    return this.loginUser(profile);
+    const cleanIdentifier = identifier.trim();
+    const cleanPassword = rawPassword.trim();
+
+    try {
+      const profile = await loginWithBackend(cleanIdentifier, cleanPassword);
+      return this.loginUser(profile);
+    } catch {
+      const aliasMap: Record<string, string> = {
+        qc: 'usr-001',
+        inspector: 'usr-001',
+        supervisor: 'usr-002',
+        qa_supervisor: 'usr-002',
+        supplier: 'usr-003',
+        tata_qa: 'usr-003',
+        admin: 'usr-004',
+        sys_admin: 'usr-004',
+      };
+      const fallbackIdentifier = aliasMap[cleanIdentifier.toLowerCase()] || cleanIdentifier;
+      const profile = await userStore.authenticate(fallbackIdentifier, cleanPassword);
+      return this.loginUser(profile);
+    }
   }
 
   login(userKey: keyof typeof MOCK_USERS): UserProfile {
@@ -95,6 +115,7 @@ export class AuthService {
 
   logout(): void {
     this.currentUser = null;
+    clearAccessToken();
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {

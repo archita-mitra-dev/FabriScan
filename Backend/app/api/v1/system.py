@@ -2,9 +2,12 @@
 Specification: MSIL-FS-SRS-2026-V1.0 Sections 6.2 (NFR-REL-01), 6.3.
 """
 
-from typing import Dict, Any, List
+import json
+from pathlib import Path
+from typing import Dict, Any
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, status, HTTPException
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
@@ -113,3 +116,39 @@ async def reset_emergency_stop(
 async def list_models(db: AsyncSession = Depends(get_db)):
     model_service = ModelService(db)
     return await model_service.list_models()
+
+
+@router.get(
+    "/models/{model_version}/artifact",
+    summary="Download a registered ONNX model artifact",
+    response_class=FileResponse
+)
+async def get_model_artifact(model_version: str):
+    model_root = ModelService.get_model_root()
+    registry_path = model_root / "registry.json"
+    if not registry_path.is_file():
+        raise HTTPException(status_code=503, detail="AI model registry is unavailable")
+
+    try:
+        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=503, detail="AI model registry could not be read") from exc
+
+    model_info = registry.get("models", {}).get(model_version)
+    if not isinstance(model_info, dict):
+        raise HTTPException(status_code=404, detail="Registered model version not found")
+
+    package_name = Path(model_info.get("packagePath", model_version)).name
+    package_dir = (model_root / package_name).resolve()
+    if not package_dir.is_relative_to(model_root):
+        raise HTTPException(status_code=404, detail="Registered model package not found")
+
+    model_path = (package_dir / model_info.get("modelFile", "model.onnx")).resolve()
+    if not model_path.is_relative_to(package_dir) or not model_path.is_file():
+        raise HTTPException(status_code=404, detail="Model artifact is unavailable")
+
+    return FileResponse(
+        path=model_path,
+        media_type="application/octet-stream",
+        filename=f"{model_version}.onnx"
+    )

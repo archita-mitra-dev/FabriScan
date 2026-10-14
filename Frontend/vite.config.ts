@@ -9,6 +9,7 @@ export default defineConfig({
     react(),
   ],
   resolve: {
+    dedupe: ['onnxruntime-web'],
     alias: {
       '@': path.resolve(__dirname, './src'),
     },
@@ -16,9 +17,28 @@ export default defineConfig({
   server: {
     port: 3000,
     host: true,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+      },
+      '/ws': {
+        target: 'ws://localhost:8000',
+        ws: true,
+      },
+    },
+    fs: {
+      allow: [
+        path.resolve(__dirname, '.'),
+        path.resolve(__dirname, '..'),
+      ],
+    },
     watch: {
       usePolling: true,
       interval: 1000,
     },
+  },
+  worker: {
+    format: 'es',
   },
 });

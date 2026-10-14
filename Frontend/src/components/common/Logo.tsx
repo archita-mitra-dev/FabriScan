@@ -33,7 +33,7 @@ export const Logo: React.FC<LogoProps> = ({
             MARUTI
           </span>
           <span className="text-sm font-bold tracking-tight text-[#0F172A] group-hover:text-[#1D4ED8] transition-colors">
-            FABRISCAN
+            FabriScan
           </span>
         </div>
         {showSubtitle && (

@@ -50,6 +50,7 @@ async def correlation_id_middleware(request: Request, call_next):
         duration_ms = round((time.time() - start_time) * 1000, 2)
         response.headers["X-Request-ID"] = req_id
         response.headers["X-Process-Time-Ms"] = str(duration_ms)
+        response.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
         return response
     finally:
         request_id_ctx.reset(token)

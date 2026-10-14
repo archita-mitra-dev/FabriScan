@@ -189,12 +189,49 @@ To apply database schema changes using Alembic:
 alembic upgrade head
 ```
 
+For an existing development database that was initially created by `create_all` and has
+no Alembic revision recorded, first stamp the revision matching its schema, then upgrade:
+```bash
+alembic stamp 002_inspection_evidence
+alembic upgrade head
+```
+Use this baseline stamp only when the database already contains the schema and evidence
+table from revision `002`; it does not apply schema changes itself.
+
 To generate an offline SQL migration script:
 ```bash
 alembic upgrade head --sql
 ```
 
 ### 4.5 Start Development Server
+
+For standalone local development or demos, start the API against the repository's
+SQLite development database from PowerShell:
+
+```powershell
+.\start-local.ps1
+```
+
+This explicitly selects `Backend/fabriscan_dev.db` and the development environment,
+so values in `.env` cannot leave model metadata and camera-calibration requests
+waiting on an unavailable remote database. The AI model registry and ONNX artifact
+are still loaded from `AI/models/`; the frontend verifies the model checksum and
+requires a valid calibration before enabling inference.
+
+For a TimescaleDB-backed local environment, start the local TimescaleDB service first,
+then run the backend from `Backend/`:
+
+```powershell
+docker compose up -d timescaledb
+```
+
+Wait for the `timescaledb` container health check to pass before starting the backend. The
+compose service uses `restart: unless-stopped`, so Docker Desktop must be running for the
+database to be available after a machine restart. The credentials in `Backend/.env` must
+match the local TimescaleDB settings in `docker-compose.yml`.
+
+Then start the API:
+
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
@@ -215,6 +252,8 @@ During application startup (`lifespan`), the system automatically ensures defaul
 | `supervisor` | `PLANT_QA_SUPERVISOR` | `Super@1234` | Threshold overrides, calibration modification, batch closure |
 | `inspector` | `LINE_QC_INSPECTOR` | `Inspect@1234` | Inspection submission, live monitoring, panel acknowledgement |
 | `tata_qa` | `SUPPLIER_QA` | `Supplier@1234` | Supplier-specific NCR reports and debit note reviews |
+
+In `APP_ENV=development`, startup also creates the inspection demo references when absent: `LINE_04`, `TATA_STEEL_BOKARO`, active batch `BATCH-2026-10-A`, and a baseline `CAM-01` calibration. The baseline is for development demonstration only and must be replaced by a measured calibration before production use. These records are never seeded in other environments.
 
 ---
 

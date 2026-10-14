@@ -10,6 +10,7 @@ export type InspectionEnginePhase =
   | 'DECISION'
   | 'ACCEPTED'
   | 'REJECTED'
+  | 'NO_TARGET_DEFECT'
   | 'ACTUATED';
 
 export type InspectionDecision = 'ACCEPTED' | 'REJECTED';
@@ -26,9 +27,14 @@ export interface InspectionRecord {
   scannerId: string;
   scannedAt: string;
   timestamp?: string;
-  verdict: 'GOOD' | 'NOT_GOOD';
+  verdict: 'GOOD' | 'NOT_GOOD' | 'NO_TARGET_DEFECT';
   decision?: InspectionDecision;
   defects: (DefectMeasurement | DefectItem)[];
+  closestDefect?: {
+    class: string;
+    confidence: number;
+    threshold: number;
+  };
   inferenceDurationMs?: number;
   totalCycleTimeMs?: number;
   actuatorTriggered?: boolean;

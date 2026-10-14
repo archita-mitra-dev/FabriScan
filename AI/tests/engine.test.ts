@@ -161,6 +161,16 @@ async function runTestSuite() {
 
   // 8. Postprocessor NMS & Coordinate Restoration Tests
   const post = new Postprocessor(0.40, 0.45);
+  const lowConfidenceOutput = new Float32Array(42 * 8400);
+  lowConfidenceOutput[4 * 8400 + 25] = 0.31;
+  lowConfidenceOutput[(4 + 1) * 8400 + 25] = 0.17;
+  lowConfidenceOutput[(4 + 5) * 8400 + 26] = 0.36;
+  const closestCandidate = post.getClosestCandidate(lowConfidenceOutput);
+  assert(
+    closestCandidate?.className === "scratches" && Math.abs(closestCandidate.confidence - 0.36) < 1e-5,
+    "Closest class candidate is retained below the configured detection threshold"
+  );
+
   const iou1 = post.calculateIoU(
     { x: 10, y: 10, width: 100, height: 100 },
     { x: 10, y: 10, width: 100, height: 100 }
@@ -404,4 +414,3 @@ runTestSuite().catch(err => {
   console.error("Test Suite Failed:", err);
   process.exit(1);
 });
-

@@ -23,12 +23,16 @@ class ModelService:
         self.session = session
         self.audit_service = AuditService(session)
 
-    async def sync_ai_models_from_disk(self) -> List[ModelMetadataRecord]:
-        """Reads metadata from AI/models/ without modifying or copying binary files."""
+    @staticmethod
+    def get_model_root() -> Path:
         model_root = Path(settings.MODEL_REGISTRY_PATH)
         if not model_root.is_absolute():
-            # Resolve relative to backend directory
-            model_root = (Path(__file__).parent.parent.parent / settings.MODEL_REGISTRY_PATH).resolve()
+            model_root = (Path(__file__).parent.parent.parent / model_root).resolve()
+        return model_root.resolve()
+
+    async def sync_ai_models_from_disk(self) -> List[ModelMetadataRecord]:
+        """Reads metadata from AI/models/ without modifying or copying binary files."""
+        model_root = self.get_model_root()
 
         registry_file = model_root / "registry.json"
         if not registry_file.exists():

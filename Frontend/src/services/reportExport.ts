@@ -54,6 +54,7 @@ interface ProcessedReportData {
   inspected: number;
   good: number;
   rejected: number;
+  noTargetDefect: number;
   ftrPct: number;
   ppm: number;
   defectsByClass: Array<{ class: string; count: number; sharePct: number }>;
@@ -71,8 +72,10 @@ function processReportData(data: InspectionRecord[]): ProcessedReportData {
   const inspected = data.length;
   const good = data.filter((r) => r.verdict === 'GOOD').length;
   const rejected = data.filter((r) => r.verdict === 'NOT_GOOD').length;
-  const ftrPct = inspected > 0 ? (good / inspected) * 100 : 100;
-  const ppm = inspected > 0 ? (rejected / inspected) * 1_000_000 : 0;
+  const noTargetDefect = data.filter((r) => r.verdict === 'NO_TARGET_DEFECT').length;
+  const decided = good + rejected;
+  const ftrPct = decided > 0 ? (good / decided) * 100 : 0;
+  const ppm = decided > 0 ? (rejected / decided) * 1_000_000 : 0;
 
   const classCounts: Record<string, number> = {};
   let totalDefectsCount = 0;
@@ -102,6 +105,7 @@ function processReportData(data: InspectionRecord[]): ProcessedReportData {
     inspected,
     good,
     rejected,
+    noTargetDefect,
     ftrPct,
     ppm,
     defectsByClass,
@@ -147,6 +151,7 @@ export async function exportExcel(data: InspectionRecord[], meta?: ReportMetadat
   summarySheet.addRow({ param: 'Total Inspected Units', value: processed.inspected });
   summarySheet.addRow({ param: 'Total Conforming (Good)', value: processed.good });
   summarySheet.addRow({ param: 'Total Non-Conforming (Rejected)', value: processed.rejected });
+  summarySheet.addRow({ param: 'Below Threshold / Closest Match Requires Reinspection', value: processed.noTargetDefect });
   summarySheet.addRow({ param: 'First-Time-Right (FTR %)', value: Number(processed.ftrPct.toFixed(2)) });
   summarySheet.addRow({ param: 'Defective PPM (Parts-Per-Million)', value: Math.round(processed.ppm) });
 
@@ -200,7 +205,10 @@ export async function exportExcel(data: InspectionRecord[], meta?: ReportMetadat
   recordsSheet.autoFilter = 'A1:I1';
 
   processed.records.forEach((r) => {
-    const defectClasses = (r.defects || []).map((d) => d.class).join(', ') || 'None';
+    const defectClasses = (r.defects || []).map((d) => d.class).join(', ')
+      || (r.closestDefect
+        ? `Closest estimate: ${r.closestDefect.class} (${(r.closestDefect.confidence * 100).toFixed(1)}%)`
+        : 'Reinspect for closest match');
     const row = recordsSheet.addRow({
       time: new Date(r.scannedAt),
       serial: r.serial,
@@ -208,7 +216,9 @@ export async function exportExcel(data: InspectionRecord[], meta?: ReportMetadat
       partType: r.partType,
       scanner: r.scannerId,
       station: r.stationId,
-      verdict: r.verdict,
+      verdict: r.verdict === 'NO_TARGET_DEFECT'
+        ? r.closestDefect ? 'CLOSEST MATCH (ESTIMATE)' : 'REINSPECT'
+        : r.verdict,
       defectCount: (r.defects || []).length,
       defectClasses,
     });
@@ -310,12 +320,13 @@ export async function exportPdf(data: InspectionRecord[], meta?: ReportMetadata)
   // 2. Summary KPI Box Table
   autoTable(doc, {
     startY: 31,
-    head: [['Inspected Parts', 'Conforming (Good)', 'Rejected (Not Good)', 'FTR (%)', 'Defective PPM']],
+    head: [['Inspected Parts', 'Conforming (Good)', 'Rejected (Not Good)', 'Below Threshold', 'FTR (%)', 'Defective PPM']],
     body: [
       [
         processed.inspected.toLocaleString(),
         processed.good.toLocaleString(),
         processed.rejected.toLocaleString(),
+        processed.noTargetDefect.toLocaleString(),
         `${processed.ftrPct.toFixed(2)}%`,
         Math.round(processed.ppm).toLocaleString(),
       ],
@@ -369,9 +380,14 @@ export async function exportPdf(data: InspectionRecord[], meta?: ReportMetadata)
     r.partType,
     r.scannerId,
     r.stationId,
-    r.verdict,
+    r.verdict === 'NO_TARGET_DEFECT'
+      ? r.closestDefect ? 'CLOSEST MATCH (ESTIMATE)' : 'REINSPECT'
+      : r.verdict,
     (r.defects || []).length.toString(),
-    (r.defects || []).map((d) => d.class).join(', ') || 'None',
+    (r.defects || []).map((d) => d.class).join(', ')
+      || (r.closestDefect
+        ? `Closest estimate: ${r.closestDefect.class} (${(r.closestDefect.confidence * 100).toFixed(1)}%)`
+        : 'Reinspect for closest match'),
   ]);
 
   autoTable(doc, {
@@ -419,6 +435,8 @@ export async function exportPdf(data: InspectionRecord[], meta?: ReportMetadata)
           hookData.cell.styles.textColor = [185, 28, 28];
         } else if (hookData.cell.raw === 'GOOD') {
           hookData.cell.styles.textColor = [21, 128, 61];
+        } else if (hookData.cell.raw === 'NO_TARGET_DEFECT' || hookData.cell.raw === 'CLOSEST MATCH (ESTIMATE)' || hookData.cell.raw === 'REINSPECT') {
+          hookData.cell.styles.textColor = [30, 64, 175];
         }
       }
     },

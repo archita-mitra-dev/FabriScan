@@ -48,6 +48,11 @@ export interface DefectDetection {
   mask: Uint8Array; // Binary mask [H * W]
 }
 
+export interface ClosestDefectCandidate {
+  className: DefectClassName;
+  confidence: number;
+}
+
 export type InspectionState = "PASS" | "REJECT" | "INSPECTION_UNAVAILABLE" | "FRAME_SKIPPED";
 
 export interface StageTimings {
@@ -66,6 +71,7 @@ export interface InspectionResult {
   frameId: number;
   inspectionState: InspectionState;
   defects: DefectDetection[];
+  closestDefect?: ClosestDefectCandidate;
   totalDefects: number;
   rejected: boolean;
   severity: SeverityLevel;
@@ -193,4 +199,3 @@ export interface PerClassMetrics {
   f1: number;
   mAP: number;
 }
-

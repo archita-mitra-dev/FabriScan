@@ -8,6 +8,8 @@
  * Timezone: Asia/Kolkata (IST, UTC+05:30)
  */
 
+import { normalizeSampleType } from './sampleType';
+
 export interface DefectBBox {
   x: number;
   y: number;
@@ -24,7 +26,7 @@ export type DefectClass =
   | 'Patches';
 
 export type DefectSeverity = 'CRITICAL' | 'MAJOR' | 'MODERATE' | 'MINOR';
-export type InspectionVerdict = 'GOOD' | 'NOT_GOOD';
+export type InspectionVerdict = 'GOOD' | 'NOT_GOOD' | 'NO_TARGET_DEFECT';
 
 export interface DefectItem {
   class: string;
@@ -44,6 +46,11 @@ export interface InspectionRecord {
   scannedAt: string; // ISO-8601 string e.g. "2026-10-10T02:45:12.345Z"
   verdict: InspectionVerdict;
   defects: DefectItem[];
+  closestDefect?: {
+    class: string;
+    confidence: number;
+    threshold: number;
+  };
   reviewedBy?: string;
   notes?: string;
 }
@@ -51,7 +58,7 @@ export interface InspectionRecord {
 export interface InspectionFilter {
   search?: string;
   batchId?: string;
-  verdict?: 'GOOD' | 'NOT_GOOD' | 'ALL';
+  verdict?: InspectionVerdict | 'ALL';
   scannerId?: string;
   stationId?: string;
   partType?: string;
@@ -72,6 +79,7 @@ export interface InspectionMetrics {
   inspected: number;
   good: number;
   rejected: number;
+  noTargetDefect: number;
   firstTimeRightPct: number;
   partsPerMillionDefective: number;
 }
@@ -79,6 +87,10 @@ export interface InspectionMetrics {
 const DB_NAME = 'maruti_fabriscan_inspections_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'inspections';
+
+function isLegacyReviewVerdict(verdict: string): boolean {
+  return verdict === 'REVIEW_REQUIRED';
+}
 
 // In-memory subscriber registry
 const subscribers = new Set<() => void>();
@@ -227,6 +239,17 @@ export async function queryInspections(
 
     request.onsuccess = () => {
       let results: InspectionRecord[] = request.result || [];
+      results = results.map((record) => {
+        const verdict =
+          isLegacyReviewVerdict(record.verdict) ||
+          (record.verdict === 'GOOD' && (record.defects || []).length === 0)
+            ? 'NO_TARGET_DEFECT'
+            : record.verdict;
+        const partType = normalizeSampleType(record.partType);
+        return verdict !== record.verdict || partType !== record.partType
+          ? { ...record, verdict, partType }
+          : record;
+      });
 
       if (!filter) {
         // Default sort descending by scannedAt
@@ -244,6 +267,7 @@ export async function queryInspections(
             r.batchId.toLowerCase().includes(q) ||
             r.partType.toLowerCase().includes(q) ||
             r.scannerId.toLowerCase().includes(q) ||
+            r.closestDefect?.class.toLowerCase().includes(q) ||
             r.defects.some((d) => d.class.toLowerCase().includes(q))
         );
       }
@@ -376,20 +400,24 @@ export function computeMetrics(records: InspectionRecord[]): InspectionMetrics {
       inspected: 0,
       good: 0,
       rejected: 0,
+      noTargetDefect: 0,
       firstTimeRightPct: 100,
       partsPerMillionDefective: 0,
     };
   }
 
   const good = records.filter((r) => r.verdict === 'GOOD').length;
-  const rejected = inspected - good;
-  const firstTimeRightPct = Number(((good / inspected) * 100).toFixed(2));
-  const partsPerMillionDefective = Math.round((rejected / inspected) * 1000000);
+  const rejected = records.filter((r) => r.verdict === 'NOT_GOOD').length;
+  const noTargetDefect = records.filter((r) => r.verdict === 'NO_TARGET_DEFECT').length;
+  const decided = good + rejected;
+  const firstTimeRightPct = decided > 0 ? Number(((good / decided) * 100).toFixed(2)) : 0;
+  const partsPerMillionDefective = decided > 0 ? Math.round((rejected / decided) * 1000000) : 0;
 
   return {
     inspected,
     good,
     rejected,
+    noTargetDefect,
     firstTimeRightPct,
     partsPerMillionDefective,
   };
@@ -410,6 +438,9 @@ export async function exportCsv(records?: InspectionRecord[]): Promise<string> {
     'scannedAt',
     'verdict',
     'defectClasses',
+    'closestClassEstimate',
+    'closestClassConfidence',
+    'closestClassThreshold',
     'totalDefectAreaMm2',
     'highestSeverity',
   ];
@@ -438,6 +469,9 @@ export async function exportCsv(records?: InspectionRecord[]): Promise<string> {
       `"${r.scannedAt}"`,
       `"${r.verdict}"`,
       `"${defectClasses}"`,
+      `"${r.closestDefect?.class || ''}"`,
+      r.closestDefect?.confidence ?? '',
+      r.closestDefect?.threshold ?? '',
       totalArea,
       highestSeverity,
     ].join(',');
