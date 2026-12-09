@@ -15,6 +15,7 @@ import {
   Settings,
   UserPlus,
   User as UserIcon,
+  Ruler,
   ChevronLeft,
   ChevronRight,
   Home as HomeIcon,
@@ -39,6 +40,7 @@ const ICON_MAP: Record<string, React.ElementType> = {
   Settings,
   UserPlus,
   User: UserIcon,
+  Ruler,
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({

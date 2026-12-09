@@ -40,6 +40,13 @@ export const APP_ROUTES: RoutePermission[] = [
     description: 'Traceability exports, shift audits, and NCR documentation',
   },
   {
+    path: '/app/calibration',
+    name: 'Camera Calibration',
+    roles: ['QC_INSPECTOR', 'QA_SUPERVISOR', 'ADMIN'],
+    icon: 'Ruler',
+    description: 'Review camera scale and manage measured calibration with an audit trail',
+  },
+  {
     path: '/app/cameras',
     name: 'Camera Array',
     roles: ['ADMIN'],

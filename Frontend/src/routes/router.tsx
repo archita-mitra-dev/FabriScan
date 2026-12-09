@@ -16,6 +16,7 @@ const LiveInspection = lazy(() => import('../pages/app/LiveInspection'));
 const Production = lazy(() => import('../pages/app/Production'));
 const Defects = lazy(() => import('../pages/app/Defects'));
 const Reports = lazy(() => import('../pages/app/Reports'));
+const Calibration = lazy(() => import('../pages/app/Calibration'));
 const Cameras = lazy(() => import('../pages/app/Cameras'));
 const SystemHealth = lazy(() => import('../pages/app/SystemHealth'));
 const Settings = lazy(() => import('../pages/app/Settings'));
@@ -59,6 +60,7 @@ export const router = createBrowserRouter([
           { path: 'production', element: <SuspenseWrapper><Production /></SuspenseWrapper> },
           { path: 'defects', element: <SuspenseWrapper><Defects /></SuspenseWrapper> },
           { path: 'reports', element: <SuspenseWrapper><Reports /></SuspenseWrapper> },
+          { path: 'calibration', element: <SuspenseWrapper><Calibration /></SuspenseWrapper> },
           { path: 'cameras', element: <SuspenseWrapper><Cameras /></SuspenseWrapper> },
           { path: 'system-health', element: <SuspenseWrapper><SystemHealth /></SuspenseWrapper> },
           { path: 'settings', element: <SuspenseWrapper><Settings /></SuspenseWrapper> },

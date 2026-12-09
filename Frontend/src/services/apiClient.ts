@@ -57,11 +57,15 @@ export type BackendLineState = {
 };
 
 export type BackendCalibration = {
+  calibration_id?: string;
   camera_id: string;
   station_id: string;
   pixels_per_mm: number | string;
   version: number;
   status: string;
+  change_reason?: string | null;
+  effective_from?: string;
+  created_at?: string;
 };
 
 export type BackendAuthResponse = {
@@ -285,6 +289,25 @@ export async function getSystemModelArtifact(modelVersion: string): Promise<Uint
 
 export async function getActiveCalibration(cameraId: string): Promise<BackendCalibration> {
   return apiRequest<BackendCalibration>(`/calibration/${encodeURIComponent(cameraId)}`);
+}
+
+export async function getCalibrationHistory(cameraId: string): Promise<BackendCalibration[]> {
+  return apiRequest<BackendCalibration[]>(`/calibration?camera_id=${encodeURIComponent(cameraId)}`);
+}
+
+export async function updateCalibration(
+  cameraId: string,
+  payload: {
+    camera_id: string;
+    station_id: string;
+    pixels_per_mm: number;
+    change_reason: string;
+  },
+): Promise<BackendCalibration> {
+  return apiRequest<BackendCalibration>(`/calibration/${encodeURIComponent(cameraId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function updateLineState(payload: BackendLineState): Promise<void> {
