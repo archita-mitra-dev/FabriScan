@@ -74,7 +74,7 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
     }
     try {
       const allDevices = await navigator.mediaDevices.enumerateDevices();
-      const videoInputs = allDevices.filter((d) => d.kind === 'videoinput');
+      const videoInputs = allDevices.filter((d) => d.kind === 'videoinput' && d.deviceId);
       setDevices(videoInputs);
       const availableIds = new Set(videoInputs.map((device) => device.deviceId));
       const fallbackId = videoInputs[0]?.deviceId;
@@ -118,21 +118,33 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
       const deviceIds = requestedDeviceIds.length > 0
         ? requestedDeviceIds
         : [selectedDeviceId].filter(Boolean);
-      if (deviceIds.length === 0) {
-        throw new Error('Select at least one camera before starting the camera feed.');
-      }
-
       const streams: Record<string, MediaStream> = {};
       try {
-        for (const deviceId of deviceIds) {
-          streams[deviceId] = await navigator.mediaDevices.getUserMedia({
+        if (deviceIds.length === 0) {
+          const stream = await navigator.mediaDevices.getUserMedia({
             video: {
-              deviceId: { exact: deviceId },
               width: { ideal: 1280 },
               height: { ideal: 720 },
             },
             audio: false,
           });
+          const deviceId = stream.getVideoTracks()[0]?.getSettings().deviceId;
+          if (!deviceId) {
+            stream.getTracks().forEach((track) => track.stop());
+            throw new Error('Camera access was granted, but the browser did not identify the selected camera.');
+          }
+          streams[deviceId] = stream;
+        } else {
+          for (const deviceId of deviceIds) {
+            streams[deviceId] = await navigator.mediaDevices.getUserMedia({
+              video: {
+                deviceId: { exact: deviceId },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+              },
+              audio: false,
+            });
+          }
         }
       } catch (error: unknown) {
         Object.values(streams).forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
@@ -140,8 +152,9 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
       }
       activeStreamsRef.current = streams;
       setActiveStreams(streams);
-      setSelectedDeviceIds(deviceIds);
-      const primaryDeviceId = deviceIds.includes(selectedDeviceId) ? selectedDeviceId : deviceIds[0];
+      const openedDeviceIds = Object.keys(streams);
+      setSelectedDeviceIds(openedDeviceIds);
+      const primaryDeviceId = openedDeviceIds.includes(selectedDeviceId) ? selectedDeviceId : openedDeviceIds[0];
       setSelectedDeviceId(primaryDeviceId);
       const primaryStream = streams[primaryDeviceId];
       const activeTrack = primaryStream.getVideoTracks()[0];
@@ -519,7 +532,10 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
                 PERMISSION REQUIRED
               </div>
               <p className="text-xs text-[#64748B] leading-relaxed">
-                Browser camera permissions are required to display the optical stream.
+                {errorMessage || 'Allow camera access for this site in your browser settings, then retry. Refresh the device list after permission is granted.'}
+              </p>
+              <p className="text-[11px] text-[#64748B] leading-relaxed">
+                In Edge, open the site controls beside the address bar, set Camera to Allow, then retry. If access was previously blocked, change it in Site permissions and reload.
               </p>
               <Button
                 variant="default"
@@ -648,7 +664,7 @@ export const CameraViewport: React.FC<CameraViewportProps> = ({
               </label>
             ))}
             {devices.length === 0 && (
-              <p className="px-2 py-2 text-xs text-[#64748B]">No camera devices found. Connect a webcam and refresh the list.</p>
+              <p className="px-2 py-2 text-xs text-[#64748B]">No camera devices are visible yet. Start the camera to grant browser access, then refresh this list. Keep the DroidCam Windows client running.</p>
             )}
           </div>
           <div className="mt-2 flex gap-2">

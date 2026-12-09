@@ -46,7 +46,8 @@ async def test_download_ncr_pdf_report(client: AsyncClient, seed_data):
 async def test_ncr_pdf_embeds_rejected_panel_evidence(client: AsyncClient, seed_data):
     def image_bytes(format_name):
         output = io.BytesIO()
-        PILImage.new('RGB', (8, 8), 'white').save(output, format=format_name)
+        color = 'white' if format_name == 'JPEG' else 'black'
+        PILImage.new('RGB', (8, 8), color).save(output, format=format_name)
         return output.getvalue()
 
     frame = image_bytes('JPEG')
