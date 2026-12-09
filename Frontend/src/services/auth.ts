@@ -1,7 +1,7 @@
 import { UserProfile } from '@/types/user';
 import { MOCK_USERS, DEFAULT_USER } from '@/data/mockUsers';
 import { userStore, toUserProfile } from '@/services/userStore';
-import { clearAccessToken, loginWithBackend } from '@/services/apiClient';
+import { clearAccessToken, getStoredAccessToken, loginWithBackend } from '@/services/apiClient';
 
 const STORAGE_KEY = 'fabriscan_user_session';
 
@@ -38,6 +38,10 @@ export class AuthService {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
+        if (!import.meta.env.DEV && !getStoredAccessToken()) {
+          localStorage.removeItem(STORAGE_KEY);
+          return null;
+        }
         const parsed: UserProfile = JSON.parse(stored);
         const storedUser = userStore.getUserById(parsed.id) || userStore.getUserByUserId(parsed.userId);
         if (storedUser && storedUser.status === 'DISABLED') {
@@ -67,7 +71,9 @@ export class AuthService {
     try {
       const profile = await loginWithBackend(cleanIdentifier, cleanPassword);
       return this.loginUser(profile);
-    } catch {
+    } catch (error: unknown) {
+      if (!import.meta.env.DEV) throw error;
+
       const aliasMap: Record<string, string> = {
         qc: 'usr-001',
         inspector: 'usr-001',
@@ -85,6 +91,10 @@ export class AuthService {
   }
 
   login(userKey: keyof typeof MOCK_USERS): UserProfile {
+    if (!import.meta.env.DEV) {
+      throw new Error('Demo sign-in is only available in development.');
+    }
+
     const user = MOCK_USERS[userKey] || DEFAULT_USER;
     const storedUser = userStore.getUserByUserId(user.userId);
     if (storedUser && storedUser.status === 'DISABLED') {

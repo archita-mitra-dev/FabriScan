@@ -13,8 +13,8 @@ export const Login: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [id, setId] = useState('usr-001');
-  const [password, setPassword] = useState('password');
+  const [id, setId] = useState(import.meta.env.DEV ? 'usr-001' : '');
+  const [password, setPassword] = useState(import.meta.env.DEV ? 'password' : '');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -192,7 +192,7 @@ export const Login: React.FC = () => {
                 onChange={(e) => setId(e.target.value)}
                 disabled={isLoading}
                 autoComplete="username"
-                placeholder="e.g. usr-001"
+                placeholder={import.meta.env.DEV ? 'e.g. usr-001' : 'Backend username'}
                 className="w-full h-[clamp(2.25rem,4.5vh,2.75rem)] px-3 rounded-[0.375rem] bg-[#F1F3F8] border border-transparent text-[#0F172A] text-xs sm:text-sm font-sans focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] focus:border-transparent transition-all disabled:opacity-50"
               />
             </div>
@@ -259,73 +259,80 @@ export const Login: React.FC = () => {
             </div>
           </form>
 
+          {!import.meta.env.DEV && (
+            <p className="mt-3 text-center text-[0.6875rem] text-[#64748B]">
+              Sign in with the username and password provisioned in the backend. Local demo accounts do not work in production.
+            </p>
+          )}
+
           {/* Demo Accounts Popover / Floating Overlay (anchored to button, does not push layout) */}
-          <div className="relative w-full mt-3 pt-2 border-t border-[#E2E8F0]">
-            <button
-              ref={demoButtonRef}
-              type="button"
-              onClick={() => setShowDemoPopover(!showDemoPopover)}
-              className="flex items-center justify-between text-xs font-semibold text-[#475569] hover:text-[#0F172A] cursor-pointer py-0.5 select-none w-full"
-            >
-              <span className="flex items-center gap-1.5">
-                <UserCheck size={14} className="text-[#1D4ED8]" />
-                <span>Demo accounts</span>
-              </span>
-              <ChevronDown
-                size={14}
-                className={`transition-transform duration-200 text-[#64748B] ${
-                  showDemoPopover ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {/* Anchored Popover Overlay */}
-            {showDemoPopover && (
-              <div
-                ref={popoverRef}
-                className="absolute bottom-full mb-2 inset-x-0 bg-white border border-[#D9DEE5] rounded-[0.375rem] shadow-[0_8px_24px_rgba(15,23,42,0.12)] p-2.5 z-50 animate-fadeIn"
+          {import.meta.env.DEV && (
+            <div className="relative mt-3 w-full border-t border-[#E2E8F0] pt-2">
+              <button
+                ref={demoButtonRef}
+                type="button"
+                onClick={() => setShowDemoPopover(!showDemoPopover)}
+                className="flex w-full cursor-pointer select-none items-center justify-between py-0.5 text-xs font-semibold text-[#475569] hover:text-[#0F172A]"
               >
-                <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-[#E2E8F0]">
-                  <span className="text-[0.625rem] font-bold text-[#64748B] uppercase tracking-wider font-mono">
-                    Select Demo Role
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowDemoPopover(false)}
-                    className="text-[#64748B] hover:text-[#0F172A] p-0.5"
-                    aria-label="Close"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
+                <span className="flex items-center gap-1.5">
+                  <UserCheck size={14} className="text-[#1D4ED8]" />
+                  <span>Demo accounts</span>
+                </span>
+                <ChevronDown
+                  size={14}
+                  className={`text-[#64748B] transition-transform duration-200 ${
+                    showDemoPopover ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
-                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
-                  {Object.entries(MOCK_USERS).map(([key, u]) => (
-                    <div
-                      key={u.id}
-                      className="flex items-center justify-between bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] p-1.5 sm:p-2 rounded-[0.25rem] text-xs transition-colors"
+              {showDemoPopover && (
+                <div
+                  ref={popoverRef}
+                  className="absolute inset-x-0 bottom-full z-50 mb-2 animate-fadeIn rounded-[0.375rem] border border-[#D9DEE5] bg-white p-2.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)]"
+                >
+                  <div className="mb-1.5 flex items-center justify-between border-b border-[#E2E8F0] pb-1.5">
+                    <span className="font-mono text-[0.625rem] font-bold uppercase tracking-wider text-[#64748B]">
+                      Select Demo Role
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowDemoPopover(false)}
+                      className="p-0.5 text-[#64748B] hover:text-[#0F172A]"
+                      aria-label="Close"
                     >
-                      <div className="truncate pr-2">
-                        <span className="font-semibold text-[#0F172A] block text-xs truncate">
-                          {u.roleTitle}
-                        </span>
-                        <span className="text-[0.625rem] font-mono text-[#64748B] block">
-                          {u.userId}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleUseDemo(key as keyof typeof MOCK_USERS)}
-                        className="px-2 py-0.5 text-[0.6875rem] font-semibold text-[#1D4ED8] bg-white border border-[#D9DEE5] hover:border-[#1D4ED8] hover:bg-[#EFF6FF] rounded-[0.25rem] transition-colors cursor-pointer shrink-0"
+                      <X size={12} />
+                    </button>
+                  </div>
+
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">
+                    {Object.entries(MOCK_USERS).map(([key, demoUser]) => (
+                      <div
+                        key={demoUser.id}
+                        className="flex items-center justify-between rounded-[0.25rem] border border-[#E2E8F0] bg-[#F8FAFC] p-1.5 text-xs transition-colors hover:bg-[#F1F5F9] sm:p-2"
                       >
-                        Use
-                      </button>
-                    </div>
-                  ))}
+                        <div className="truncate pr-2">
+                          <span className="block truncate text-xs font-semibold text-[#0F172A]">
+                            {demoUser.roleTitle}
+                          </span>
+                          <span className="block font-mono text-[0.625rem] text-[#64748B]">
+                            {demoUser.userId}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleUseDemo(key as keyof typeof MOCK_USERS)}
+                          className="shrink-0 cursor-pointer rounded-[0.25rem] border border-[#D9DEE5] bg-white px-2 py-0.5 text-[0.6875rem] font-semibold text-[#1D4ED8] transition-colors hover:border-[#1D4ED8] hover:bg-[#EFF6FF]"
+                        >
+                          Use
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Footer line at bottom of form panel */}
