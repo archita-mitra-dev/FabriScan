@@ -8,6 +8,7 @@ import {
   updateCalibration,
 } from '../../services/apiClient';
 import { useRole } from '../../hooks/useRole';
+import { ScaleMeasurementTool } from '../../components/features/calibration/ScaleMeasurementTool';
 
 const CAMERA_ID = 'CAM-01';
 const DEFAULT_STATION_ID = 'STATION-MANESAR-PS04';
@@ -123,12 +124,10 @@ export const Calibration: React.FC = () => {
         <div className="flex items-start gap-3">
           <AlertTriangle size={18} className="mt-0.5 shrink-0" />
           <div>
-            <h2 className="font-bold">Use a real measurement—do not guess</h2>
+            <h2 className="font-bold">Use a ruler in the camera image—do not guess</h2>
             <p className="mt-1">
-              Put a calibrated ruler or reference target at the same distance and surface plane as the
-              inspected part. Use your approved measurement procedure to determine pixels per
-              millimeter. For example only: 100 pixels across a 10 mm reference equals 10 px/mm.
-              That example is not a value to enter.
+              A camera cannot know millimeters by itself. Use the measurement helper below with a ruler
+              placed at the same distance as the part. Keep the camera fixed after calibration.
             </p>
           </div>
         </div>
@@ -177,6 +176,8 @@ export const Calibration: React.FC = () => {
         <p className="text-sm text-[#475569]">
           The current AI setup is configured to look for camera ID <strong>{CAMERA_ID}</strong>.
         </p>
+
+        <ScaleMeasurementTool onUseMeasurement={(value) => setPixelsPerMm(String(value))} />
 
         <label className="block space-y-1.5 text-sm font-medium text-[#334155]">
           Station ID
