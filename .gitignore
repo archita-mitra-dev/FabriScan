@@ -1,6 +1,8 @@
 # Node dependencies
 node_modules/
 dist/
+.vite/
+*.local
 *.log
 
 # Python environments and test caches
