@@ -1,0 +1,20 @@
+{
+  "name": "maruti-fabriscan-ai-engine",
+  "version": "1.0.0",
+  "description": "Maruti FabriScan - AI / ML / Computer Vision Engine for Edge Automated Optical Inspection",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "type": "module",
+  "scripts": {
+    "test": "npm run build && node tests/run_all_tests.js",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "onnxruntime-web": "^1.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.3.3"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "confidence_threshold": 0.4,
+  "iou_threshold": 0.45,
+  "mask_threshold": 0.5,
+  "max_major_defects": 3
+}

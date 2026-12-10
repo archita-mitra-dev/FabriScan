@@ -1,0 +1,20 @@
+{
+  "active": "FS-SEG-1.0.0",
+  "previous": null,
+  "models": {
+    "FS-SEG-1.0.0": {
+      "version": "FS-SEG-1.0.0",
+      "architecture": "YOLOv8-Seg",
+      "quantization": "INT8",
+      "packagePath": "models/FS-SEG-1.0.0",
+      "modelFile": "model.onnx",
+      "createdAt": "2026-10-06T00:00:00Z",
+      "inputSize": [
+        640,
+        640
+      ],
+      "classes": 6,
+      "status": "ACTIVE"
+    }
+  }
+}

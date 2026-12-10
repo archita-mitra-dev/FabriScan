@@ -1,0 +1,8 @@
+{
+  "input_width": 640,
+  "input_height": 640,
+  "pixel_format": "RGB",
+  "normalization": "0_to_1",
+  "tensor_layout": "CHW",
+  "letterbox_pad_value": 114
+}
