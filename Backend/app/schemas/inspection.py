@@ -52,6 +52,7 @@ class InspectionDetailResponse(BaseModel):
     panel_serial_id: Optional[str] = None
     conveyor_speed_mps: float
     rejection_actuated: bool
+    rejection_decision: bool = False
     overall_severity: str
     total_defects_count: int
     image_blob_uri: Optional[str] = None

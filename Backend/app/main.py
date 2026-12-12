@@ -5,10 +5,12 @@ Edge-Accelerated Automated Optical Inspection Backend.
 
 import time
 import uuid
+from pathlib import Path
 from fastapi import FastAPI, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import settings
@@ -142,3 +144,18 @@ async def generic_exception_handler(request: Request, exc: Exception):
 # Include Routers
 app.include_router(api_router)
 app.include_router(ws_rejection_router)
+
+# A production frontend build is served by the same local FastAPI process.
+# This makes the supported USB deployment same-origin and avoids a separate
+# web server or internet dependency. During development Vite remains separate.
+_frontend_dist = Path(__file__).resolve().parents[2] / "Frontend" / "dist"
+_frontend_dist = _frontend_dist.resolve()
+if (_frontend_dist / "index.html").is_file():
+    app.mount("/assets", StaticFiles(directory=_frontend_dist / "assets"), name="frontend-assets")
+
+    @app.get("/{frontend_path:path}", include_in_schema=False)
+    async def frontend_fallback(frontend_path: str):
+        candidate = (_frontend_dist / frontend_path).resolve()
+        if candidate.is_relative_to(_frontend_dist) and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(_frontend_dist / "index.html")

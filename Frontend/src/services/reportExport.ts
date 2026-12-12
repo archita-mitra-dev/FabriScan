@@ -118,7 +118,8 @@ function processReportData(data: InspectionRecord[]): ProcessedReportData {
  * Export report to formatted Excel workbook (.xlsx)
  */
 export async function exportExcel(data: InspectionRecord[], meta?: ReportMetadata): Promise<void> {
-  const ExcelJS = await import('exceljs');
+  const excelJsModule = await import('exceljs');
+  const ExcelJS = (excelJsModule as any).default || excelJsModule;
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Maruti FabriScan';
   workbook.created = new Date();

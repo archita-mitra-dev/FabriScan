@@ -33,11 +33,11 @@ class Settings(BaseSettings):
 
     # Database
     DATABASE_URL: str = Field(
-        default="postgresql+asyncpg://postgres:postgres@localhost:5432/fabriscan",
+        default="sqlite+aiosqlite:///./fabriscan.db",
         description="Async SQLAlchemy database connection URI"
     )
     DATABASE_SYNC_URL: str = Field(
-        default="postgresql+psycopg://postgres:postgres@localhost:5432/fabriscan",
+        default="sqlite:///./fabriscan.db",
         description="Synchronous database connection URI for migrations"
     )
     DB_POOL_SIZE: int = Field(default=20)
@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     # Actuator & Industrial Control
     ACTUATOR_MODE: str = Field(default="mock", description="mock, websocket, plc")
     ACTUATOR_WS_URL: str = Field(default="ws://localhost:8000/ws/rejection-relay")
+    LINE_SAFETY_LEASE_SECONDS: float = Field(default=3.5, gt=1.0, le=10.0)
     DEFAULT_REJECTION_DURATION_MS: int = Field(default=250)
     MAX_REJECTION_DURATION_MS: int = Field(default=1000)
     MIN_REJECTION_DURATION_MS: int = Field(default=50)

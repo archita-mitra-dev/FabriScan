@@ -6,7 +6,7 @@
   "types": "src/index.ts",
   "type": "module",
   "scripts": {
-    "test": "npm run build && node tests/run_all_tests.js",
+    "test": "npm run build && tsc -p tsconfig.tests.json && node tests/run_all_tests.js",
     "build": "tsc"
   },
   "dependencies": {

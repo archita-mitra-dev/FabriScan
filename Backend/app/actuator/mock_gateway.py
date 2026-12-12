@@ -57,7 +57,9 @@ class MockActuatorGateway(ActuatorGateway):
                 "timestamp_us": timestamp_us,
                 "status": "FAILED",
                 "error": "Simulated hardware actuator fault",
-                "acknowledged": False
+                "acknowledged": False,
+                "physical_acknowledged": False,
+                "simulated": True
             }
             self.command_history.append(record)
             logger.error("Mock actuator rejection FAILED for line %s", line_id)
@@ -70,7 +72,9 @@ class MockActuatorGateway(ActuatorGateway):
             "duration_ms": duration_ms,
             "timestamp_us": timestamp_us,
             "status": "ACKNOWLEDGED",
-            "acknowledged": True
+            "acknowledged": True,
+            "physical_acknowledged": False,
+            "simulated": True
         }
         self.command_history.append(record)
         logger.info("Mock actuator rejection dispatched: line=%s, duration=%dms, cid=%s", line_id, duration_ms, cid)

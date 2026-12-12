@@ -15,6 +15,7 @@ from app.core.exceptions import AuthenticationFailedException, FabriScanExceptio
 from app.core.constants import UserRole, AuditEventType
 from app.utils.timestamps import now_utc
 from app.core.logging import logger
+from app.core.config import settings
 
 
 class AuthenticationService:
@@ -92,6 +93,9 @@ class AuthenticationService:
 
     async def seed_default_users(self) -> None:
         """Seeds default operational persona users if database is empty."""
+        if settings.APP_ENV != "development":
+            logger.info("Default demo accounts are disabled outside development.")
+            return
         users_count, _ = await self.repo.list_users(limit=1)
         if users_count:
             return

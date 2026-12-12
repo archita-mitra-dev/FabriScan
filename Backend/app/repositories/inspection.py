@@ -53,7 +53,7 @@ class InspectionRepository:
         if station_id:
             conditions.append(InspectionLog.station_id == station_id)
         if is_rejected is not None:
-            conditions.append(InspectionLog.rejection_actuated == is_rejected)
+            conditions.append(InspectionLog.rejection_decision == is_rejected)
         if severity:
             conditions.append(InspectionLog.overall_severity == severity)
         if start_time:

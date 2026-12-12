@@ -41,6 +41,18 @@ async def record_inspection(
     return await service.record_inspection(payload)
 
 
+@router.post(
+    "/archive",
+    response_model=InspectionRecordResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Idempotently archive a locally captured inspection",
+    description="Replays a durable edge outbox item into the local archive without dispatching a rejection actuator command."
+)
+async def archive_inspection(payload: InspectionRecordRequest, db: AsyncSession = Depends(get_db)):
+    service = InspectionService(db)
+    return await service.record_inspection(payload, allow_actuation=False, allow_inactive_batch=True)
+
+
 @router.get(
     "",
     response_model=PaginatedResponse[InspectionDetailResponse],
@@ -130,8 +142,8 @@ async def supervisor_override(
         from app.core.exceptions import EntityNotFoundException
         raise EntityNotFoundException("Inspection not found", "Inspection", str(inspection_id))
 
-    old_rejected = insp.rejection_actuated
-    insp.rejection_actuated = (override_req.override_decision == "REJECT")
+    old_rejected = insp.rejection_decision
+    insp.rejection_decision = (override_req.override_decision == "REJECT")
     await db.flush()
 
     # Record tamper-evident supervisor override audit event
@@ -144,7 +156,7 @@ async def supervisor_override(
             "inspection_id": str(inspection_id),
             "batch_id": insp.batch_id,
             "old_rejection_state": old_rejected,
-            "new_rejection_state": insp.rejection_actuated,
+            "new_rejection_state": insp.rejection_decision,
             "supervisor_username": current_user.username,
             "reason": override_req.reason
         },

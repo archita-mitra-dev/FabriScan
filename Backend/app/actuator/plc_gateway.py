@@ -19,9 +19,11 @@ class PLCActuatorGateway(ActuatorGateway):
         self._connected = False
 
     async def connect(self) -> bool:
-        self._connected = True
-        logger.info("PLC Gateway initialized for %s:%d", self.host, self.port)
-        return True
+        # No Modbus/OPC-UA client or coil mapping is implemented yet. Do not
+        # report a live physical connection based only on configuration.
+        self._connected = False
+        logger.error("PLC mode is configured but no physical PLC driver is installed (%s:%d)", self.host, self.port)
+        return False
 
     async def disconnect(self) -> None:
         self._connected = False
@@ -39,21 +41,11 @@ class PLCActuatorGateway(ActuatorGateway):
         cid = command_id or f"PLC-REJ-{uuid.uuid4().hex[:12]}"
         timestamp_us = int(time.time() * 1_000_000)
 
-        # In industrial deployment, writes digital output coil to PLC over Modbus/OPC-UA
-        logger.info("PLC digital output coil pulsed: line=%s duration=%dms cid=%s", line_id, duration_ms, cid)
-        return {
-            "command_id": cid,
-            "command": "TRIGGER_PNEUMATIC_EJECTOR",
-            "line_id": line_id,
-            "duration_ms": duration_ms,
-            "timestamp_us": timestamp_us,
-            "status": "DISPATCHED",
-            "gateway": "PLC_FIELD_BUS"
-        }
+        raise RuntimeError("Physical PLC rejection is unavailable: configure a supported PLC driver and verified coil mapping.")
 
     async def health_check(self) -> Dict[str, Any]:
         return {
-            "status": "healthy" if self._connected else "offline",
+            "status": "unavailable",
             "gateway_type": "plc",
             "target": f"{self.host}:{self.port}",
             "connected": self._connected

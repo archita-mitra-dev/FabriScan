@@ -52,7 +52,8 @@ export function useInspectionStream() {
     lineStatus: isInspecting ? 'RUNNING' : 'READY',
     cameraStatus: cameraStatus === 'READY' ? 'RUNNING' : cameraStatus === 'DISCONNECTED' ? 'DISCONNECTED' : 'READY',
     aiStatus: aiStatus === 'READY' ? 'RUNNING' : 'DISCONNECTED',
-    actuatorStatus: currentPart && currentPart.verdict === 'NOT_GOOD' ? 'ACTUATED' : 'READY',
+    // Verdicts are not proof of physical actuator movement.
+    actuatorStatus: currentPart && currentPart.verdict === 'NOT_GOOD' ? 'WARNING' : 'READY',
     currentPart,
     fps: cameraStatus === 'READY' ? 30.0 : 0,
     inferenceTimeMs: aiStatus === 'READY' ? 28.0 : 0,

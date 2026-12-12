@@ -26,7 +26,7 @@ async def rejection_relay_websocket(
 
             if msg_type == "PING":
                 await websocket.send_json({"type": "PONG"})
-            elif "command_id" in data:
+            elif msg_type == "ACK" and "command_id" in data:
                 # Hardware ACK response
                 ws_manager.register_ack(data["command_id"], data)
                 logger.info("Received ACK from hardware gateway line %s: %s", line_id, data)

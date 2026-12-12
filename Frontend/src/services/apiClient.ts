@@ -1,6 +1,8 @@
 import { UserProfile, UserRole } from '@/types/user';
 
-const DEFAULT_API_BASE = 'http://localhost:8000/api/v1';
+// Empty by default so a same-origin local deployment works on localhost or a
+// factory LAN host without embedding a machine-specific address in the build.
+const DEFAULT_API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
 const ACCESS_TOKEN_KEY = 'fabriscan_access_token';
 const API_REQUEST_TIMEOUT_MS = 15_000;
 
@@ -54,6 +56,11 @@ export type BackendLineState = {
   line_id: string;
   status: 'RUNNING' | 'LINE_INTERRUPT_WARNING';
   reason: string;
+};
+
+export type BackendBatchIdentity = {
+  batch_id: string;
+  line_id: string;
 };
 
 export type BackendCalibration = {
@@ -317,10 +324,25 @@ export async function updateLineState(payload: BackendLineState): Promise<void> 
   });
 }
 
+export async function getBatchLineId(batchId: string): Promise<string> {
+  const batch = await apiRequest<BackendBatchIdentity>(`/batches/${encodeURIComponent(batchId)}`);
+  return batch.line_id;
+}
+
 export async function recordInspectionWithBackend(
   payload: BackendInspectionRequest
 ): Promise<BackendInspectionResponse> {
   return apiRequest<BackendInspectionResponse>('/inspections/record', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Idempotent archive replay; the server must never dispatch a late actuator pulse. */
+export async function archiveInspectionWithBackend(
+  payload: BackendInspectionRequest
+): Promise<BackendInspectionResponse> {
+  return apiRequest<BackendInspectionResponse>('/inspections/archive', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

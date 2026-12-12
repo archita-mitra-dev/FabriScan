@@ -38,12 +38,22 @@ class WebSocketManager:
         """Returns True if there is at least one active connection for line_id."""
         return line_id in self._active_connections and len(self._active_connections[line_id]) > 0
 
-    async def send_command(self, line_id: str, message: Dict[str, Any], timeout_ms: float = 100.0) -> bool:
-        """Dispatches an outbound rejection command over the WebSocket relay."""
+    async def send_command(
+        self,
+        line_id: str,
+        message: Dict[str, Any],
+        timeout_ms: float = 100.0,
+    ) -> tuple[bool, Optional[Dict[str, Any]]]:
+        """Return whether dispatch succeeded and any gateway ACK received."""
         if not self.is_line_connected(line_id):
             logger.warning("No active actuator connection for line '%s'", line_id)
-            return False
+            return False, None
 
+        command_id = message.get("command_id")
+        if not command_id:
+            raise ValueError("Actuator commands must have a command_id before dispatch")
+        ack_future = asyncio.get_running_loop().create_future()
+        self._pending_acks[command_id] = ack_future
         connections = list(self._active_connections[line_id])
         dispatched_any = False
         for ws in connections:
@@ -53,7 +63,18 @@ class WebSocketManager:
             except Exception as e:
                 logger.error("Failed to send actuator command to websocket for line %s: %s", line_id, e)
 
-        return dispatched_any
+        if not dispatched_any:
+            self._pending_acks.pop(command_id, None)
+            return False, None
+        try:
+            ack = await asyncio.wait_for(asyncio.shield(ack_future), timeout=max(timeout_ms, 1) / 1000)
+            return True, ack
+        except asyncio.TimeoutError:
+            logger.warning("Actuator gateway ACK timed out for command %s", command_id)
+            return True, None
+        finally:
+            if self._pending_acks.get(command_id) is ack_future:
+                self._pending_acks.pop(command_id, None)
 
     def register_ack(self, command_id: str, ack_payload: Dict[str, Any]) -> None:
         """Resolves any pending ACK future for a given command_id."""

@@ -42,9 +42,9 @@ export const APP_ROUTES: RoutePermission[] = [
   {
     path: '/app/calibration',
     name: 'Camera Calibration',
-    roles: ['QC_INSPECTOR', 'QA_SUPERVISOR', 'ADMIN'],
+    roles: ['QC_INSPECTOR', 'QA_SUPERVISOR', 'SUPPLIER_QA', 'ADMIN'],
     icon: 'Ruler',
-    description: 'Review camera scale and manage measured calibration with an audit trail',
+    description: 'Review camera scale and, for authorized roles, manage measured calibration with an audit trail',
   },
   {
     path: '/app/cameras',

@@ -31,6 +31,7 @@ class InspectionLog(Base):
     panel_serial_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
     conveyor_speed_mps: Mapped[float] = mapped_column(Numeric(6, 3), nullable=False)
     rejection_actuated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    rejection_decision: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     overall_severity: Mapped[str] = mapped_column(String(16), default="NONE", nullable=False, index=True)
     total_defects_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     image_blob_uri: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

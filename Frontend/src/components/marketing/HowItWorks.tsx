@@ -37,7 +37,7 @@ const STEPS: Step[] = [
     number: '05',
     icon: Zap,
     title: 'Reject and signal the actuator',
-    description: 'Non-conforming parts trigger an immediate 24V hardware output signal to the plant PLC, activating the pneumatic reject diverter.',
+    description: 'Non-conforming parts create a local reject decision. A commissioned PLC can receive a reject request, with physical action reported only after device confirmation.',
   },
   {
     number: '06',

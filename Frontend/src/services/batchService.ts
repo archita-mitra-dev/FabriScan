@@ -15,7 +15,7 @@ export interface BatchConfig {
 const BATCH_STORAGE_KEY = 'fabriscan_active_batch';
 
 const DEFAULT_BATCH: BatchConfig = {
-  batchId: 'BATCH-2026-10-A',
+  batchId: 'BATCH-LOCAL-01',
   partType: NEU_DET_SAMPLE_TYPE,
   station: 'Stamping Press 04 · Bay B',
   startedAt: new Date().toISOString(),

@@ -9,6 +9,7 @@
  */
 
 import { normalizeSampleType } from './sampleType';
+import type { BackendInspectionRequest } from './apiClient';
 
 export interface DefectBBox {
   x: number;
@@ -53,6 +54,14 @@ export interface InspectionRecord {
   };
   reviewedBy?: string;
   notes?: string;
+  syncStatus?: 'pending' | 'synced' | 'not_submitted';
+  backendAuditId?: string;
+}
+
+export interface PendingInspectionArchive {
+  recordId: string;
+  payload: BackendInspectionRequest;
+  queuedAt: string;
 }
 
 export interface InspectionFilter {
@@ -85,8 +94,9 @@ export interface InspectionMetrics {
 }
 
 const DB_NAME = 'maruti_fabriscan_inspections_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'inspections';
+const OUTBOX_STORE_NAME = 'inspection_archive_outbox';
 
 function isLegacyReviewVerdict(verdict: string): boolean {
   return verdict === 'REVIEW_REQUIRED';
@@ -127,6 +137,9 @@ function openDB(): Promise<IDBDatabase> {
         store.createIndex('verdict', 'verdict', { unique: false });
         store.createIndex('scannerId', 'scannerId', { unique: false });
         store.createIndex('partType', 'partType', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(OUTBOX_STORE_NAME)) {
+        db.createObjectStore(OUTBOX_STORE_NAME, { keyPath: 'recordId' });
       }
     };
 
@@ -221,6 +234,75 @@ export async function recordInspection(
     };
 
     putRequest.onerror = () => reject(putRequest.error);
+  });
+}
+
+/**
+ * The browser database is the local source of truth. This durable outbox
+ * mirrors records to the backend archive; retries use a non-actuating API.
+ */
+export async function enqueueInspectionArchive(
+  recordId: string,
+  payload: BackendInspectionRequest
+): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME, OUTBOX_STORE_NAME], 'readwrite');
+    const records = tx.objectStore(STORE_NAME);
+    const outbox = tx.objectStore(OUTBOX_STORE_NAME);
+    const getRecord = records.get(recordId);
+    getRecord.onsuccess = () => {
+      if (!getRecord.result) {
+        tx.abort();
+        reject(new Error(`Cannot queue archive for missing local inspection ${recordId}.`));
+        return;
+      }
+      records.put({ ...getRecord.result, syncStatus: 'pending' });
+      outbox.put({ recordId, payload, queuedAt: new Date().toISOString() } satisfies PendingInspectionArchive);
+    };
+    getRecord.onerror = () => reject(getRecord.error);
+    tx.oncomplete = () => { notifySubscribers(); resolve(); };
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Inspection archive queue transaction was aborted.'));
+  });
+}
+
+export async function getPendingInspectionArchives(): Promise<PendingInspectionArchive[]> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(OUTBOX_STORE_NAME, 'readonly').objectStore(OUTBOX_STORE_NAME).getAll();
+    request.onsuccess = () => resolve(request.result as PendingInspectionArchive[]);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export async function completeInspectionArchive(recordId: string, auditId: string): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME, OUTBOX_STORE_NAME], 'readwrite');
+    const records = tx.objectStore(STORE_NAME);
+    const request = records.get(recordId);
+    request.onsuccess = () => {
+      if (request.result) records.put({ ...request.result, syncStatus: 'synced', backendAuditId: auditId });
+      tx.objectStore(OUTBOX_STORE_NAME).delete(recordId);
+    };
+    request.onerror = () => reject(request.error);
+    tx.oncomplete = () => { notifySubscribers(); resolve(); };
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Inspection archive completion was aborted.'));
+  });
+}
+
+export async function markInspectionNotSubmitted(recordId: string): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.get(recordId);
+    request.onsuccess = () => { if (request.result) store.put({ ...request.result, syncStatus: 'not_submitted' }); };
+    request.onerror = () => reject(request.error);
+    tx.oncomplete = () => { notifySubscribers(); resolve(); };
+    tx.onerror = () => reject(tx.error);
   });
 }
 
@@ -377,9 +459,10 @@ export async function clearAll(): Promise<void> {
   const db = await openDB();
 
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const tx = db.transaction([STORE_NAME, OUTBOX_STORE_NAME], 'readwrite');
     const store = tx.objectStore(STORE_NAME);
     const request = store.clear();
+    tx.objectStore(OUTBOX_STORE_NAME).clear();
 
     request.onsuccess = () => {
       notifySubscribers();

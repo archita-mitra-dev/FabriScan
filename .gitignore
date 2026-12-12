@@ -1,7 +1,13 @@
 # Node dependencies
 node_modules/
 dist/
+.test-dist/
 *.log
+
+# Generated offline deployment artifacts (recreate with package-offline.ps1)
+/wheelhouse/
+/OfflineBundle/
+/OfflineAcceptance/
 
 # Python environments and test caches
 **/.venv/

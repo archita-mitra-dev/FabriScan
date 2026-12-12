@@ -57,7 +57,7 @@ export const Settings: React.FC = () => {
                   Automatic Pneumatic Diverter Pulse
                 </div>
                 <div className="text-[11px] text-[#475569]">
-                  Instantly assert 24V PLC solenoid pulse on CRITICAL or MAJOR defect detection.
+                  Create a local reject decision. Physical ejection requires a commissioned PLC connection and device confirmation.
                 </div>
               </div>
               <Switch checked={autoQuarantine} onCheckedChange={setAutoQuarantine} />

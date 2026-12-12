@@ -2,6 +2,9 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
+import { fileURLToPath } from 'url';
+
+const frontendDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   plugins: [
@@ -11,7 +14,7 @@ export default defineConfig({
   resolve: {
     dedupe: ['onnxruntime-web'],
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(frontendDir, './src'),
     },
   },
   server: {
@@ -29,8 +32,8 @@ export default defineConfig({
     },
     fs: {
       allow: [
-        path.resolve(__dirname, '.'),
-        path.resolve(__dirname, '..'),
+        path.resolve(frontendDir, '.'),
+        path.resolve(frontendDir, '..'),
       ],
     },
     watch: {

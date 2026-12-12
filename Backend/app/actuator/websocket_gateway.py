@@ -44,18 +44,32 @@ class WebSocketActuatorGateway(ActuatorGateway):
             "command_id": cid
         }
 
-        success = await ws_manager.send_command(line_id, payload)
-        if not success:
-            logger.warning("Actuator trigger sent but no client connected for line %s", line_id)
+        dispatched, ack = await ws_manager.send_command(line_id, payload)
+        if not dispatched:
             return {
                 "command_id": cid,
                 "command": "TRIGGER_PNEUMATIC_EJECTOR",
                 "line_id": line_id,
                 "duration_ms": duration_ms,
                 "timestamp_us": timestamp_us,
-                "status": "DISPATCHED_NO_CLIENT",
+                "status": "DISPATCH_FAILED",
                 "acknowledged": False
             }
+        if ack is None:
+            return {
+                "command_id": cid,
+                "command": "TRIGGER_PNEUMATIC_EJECTOR",
+                "line_id": line_id,
+                "duration_ms": duration_ms,
+                "timestamp_us": timestamp_us,
+                "status": "DISPATCHED_UNCONFIRMED",
+                "acknowledged": False,
+                "physical_acknowledged": False,
+                "dispatched": True,
+            }
+
+        acknowledged = ack.get("acknowledged") is True
+        physical_acknowledged = acknowledged and ack.get("physical_acknowledged") is True
 
         return {
             "command_id": cid,
@@ -63,8 +77,11 @@ class WebSocketActuatorGateway(ActuatorGateway):
             "line_id": line_id,
             "duration_ms": duration_ms,
             "timestamp_us": timestamp_us,
-            "status": "DISPATCHED",
-            "acknowledged": True
+            "status": "PHYSICAL_ACKNOWLEDGED" if physical_acknowledged else "ACKNOWLEDGED_UNVERIFIED" if acknowledged else "GATEWAY_REJECTED",
+            "acknowledged": acknowledged,
+            "physical_acknowledged": physical_acknowledged,
+            "gateway_ack": ack,
+            "dispatched": True,
         }
 
     async def health_check(self) -> Dict[str, Any]:

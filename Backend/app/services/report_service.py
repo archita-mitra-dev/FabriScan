@@ -79,7 +79,7 @@ class ReportService:
         evidence_rows = (await self.session.execute(
             select(InspectionLog, InspectionEvidence)
             .join(InspectionEvidence, InspectionEvidence.inspection_id == InspectionLog.inspection_id)
-            .where(InspectionLog.batch_id == batch_id, InspectionLog.rejection_actuated.is_(True))
+            .where(InspectionLog.batch_id == batch_id, InspectionLog.rejection_decision.is_(True))
             .order_by(InspectionLog.timestamp.desc())
             .limit(10)
         )).all()

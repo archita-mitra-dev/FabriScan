@@ -13,10 +13,45 @@ from PIL import Image as PILImage
 from sqlalchemy import select
 from app.models.audit import AuditEvent
 from app.models.evidence import InspectionEvidence
+from app.models.inspection import InspectionLog
+from app.actuator.state_machine import actuator_coordinator
 
 
 @pytest.mark.asyncio
-async def test_record_inspection_srs_contract(client: AsyncClient, seed_data):
+async def test_inspection_requires_confirmed_line_safety_heartbeat(client, seed_data, db_session, auth_headers):
+    """The interlock blocks an unconfirmed line and accepts it after an inspector heartbeat."""
+    seed_data["line"].runtime_status = "LINE_INTERRUPT_WARNING"
+    seed_data["line"].safety_reason = "STARTUP_UNCONFIRMED"
+    seed_data["line"].safety_updated_at = None
+    await db_session.flush()
+
+    payload = {
+        "station_id": "STATION-MANESAR-PS04",
+        "batch_id": "BATCH-STEEL-TATA-9941A",
+        "conveyor_speed_mps": 0.85,
+        "defects_detected": [],
+        "rejection_actuated": False,
+        "frame_timestamp": "2026-09-27T22:16:00.000Z",
+    }
+
+    blocked = await client.post("/api/v1/inspections/record", json=payload)
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "LINE_SAFETY_INTERLOCKED"
+
+    heartbeat = await client.post(
+        "/api/v1/system/line-state",
+        headers=auth_headers["inspector"],
+        json={"line_id": "LINE_04", "status": "RUNNING", "reason": "CAMERA_HEALTHY"},
+    )
+    assert heartbeat.status_code == 200
+    assert heartbeat.json()["acknowledged"] is True
+
+    accepted = await client.post("/api/v1/inspections/record", json=payload)
+    assert accepted.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_record_inspection_srs_contract(client: AsyncClient, seed_data, db_session):
     """Verifies that the inspection ingestion endpoint conforms exactly to SRS Section 5.3."""
     payload = {
         "station_id": "STATION-MANESAR-PS04",
@@ -46,6 +81,10 @@ async def test_record_inspection_srs_contract(client: AsyncClient, seed_data):
     # 1 part inspected, 1 rejected -> 0.00% FTR
     assert data["batch_current_ftr"] == 0.0
     assert data["line_action"] == "REJECT_PNEUMATIC_DISPATCH"
+    row = await db_session.scalar(select(InspectionLog).where(InspectionLog.panel_serial_id.is_(None)))
+    assert row is not None
+    assert row.rejection_decision is True
+    assert row.rejection_actuated is False  # mock acknowledgment is not physical confirmation
 
 
 @pytest.mark.asyncio
@@ -66,6 +105,38 @@ async def test_record_clean_inspection(client: AsyncClient, seed_data):
     assert data["status"] == "LOGGED"
     assert data["batch_current_ftr"] == 100.0
     assert data["line_action"] == "HOLD_REVERT_READY"
+
+
+@pytest.mark.asyncio
+async def test_archive_replay_never_triggers_actuator(client: AsyncClient, seed_data, db_session):
+    """A delayed local outbox replay archives the verdict without a late pulse."""
+    inspection_id = "ac0f24d3-64d0-4c9e-95f9-1914559fbf45"
+    gateway = actuator_coordinator.gateway
+    commands_before = len(gateway.command_history)
+    payload = {
+        "inspection_id": inspection_id,
+        "station_id": "STATION-MANESAR-PS04",
+        "batch_id": "BATCH-STEEL-TATA-9941A",
+        "panel_serial_id": "OFFLINE-ARCHIVE-01",
+        "conveyor_speed_mps": 0.0,
+        "defects_detected": [{
+            "defect_class": "scratches",
+            "confidence": 0.97,
+            "surface_area_mm2": 15.0,
+            "severity": "CRITICAL",
+            "bbox_normalized": [0.1, 0.1, 0.2, 0.2],
+        }],
+        "rejection_actuated": False,
+        "frame_timestamp": "2026-12-10T00:00:00Z",
+    }
+    response = await client.post("/api/v1/inspections/archive", json=payload)
+    assert response.status_code == 201
+    assert len(gateway.command_history) == commands_before
+    row = await db_session.scalar(
+        select(InspectionLog).where(InspectionLog.inspection_id == UUID(inspection_id))
+    )
+    assert row is not None
+    assert row.rejection_actuated is False
 
 
 @pytest.mark.asyncio

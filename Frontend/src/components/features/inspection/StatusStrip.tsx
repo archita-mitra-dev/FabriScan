@@ -50,7 +50,7 @@ export const StatusStrip: React.FC<StatusStripProps> = ({
 
         {/* Rejection Actuator State */}
         <div className="flex items-center gap-1.5">
-          <span className="font-sans text-[10px] text-[#64748B] uppercase tracking-wider font-semibold">ACTUATOR:</span>
+          <span className="font-sans text-[10px] text-[#64748B] uppercase tracking-wider font-semibold">ACTUATOR / CONFIRMATION:</span>
           <StatusBadge status={actuatorStatus} size="sm" />
         </div>
       </div>

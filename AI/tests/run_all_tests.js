@@ -6,10 +6,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const testFiles = [
-  { name: "TypeScript Unit & Integration Tests", cmd: "node", args: ["--loader", "ts-node/esm", path.join(__dirname, "engine.test.ts")] },
+  { name: "TypeScript Unit & Integration Tests", cmd: "node", args: [path.join(__dirname, "../.test-dist/tests/engine.test.js")] },
   { name: "JavaScript Full Pipeline E2E Tests", cmd: "node", args: [path.join(__dirname, "full_pipeline_e2e.test.js")] },
   { name: "JavaScript Engine Verification Tests", cmd: "node", args: [path.join(__dirname, "engine.test.js")] },
-  { name: "TypeScript Spec Compliance Tests (Task D)", cmd: "node", args: ["--loader", "ts-node/esm", path.join(__dirname, "spec_compliance.test.ts")] }
+  { name: "TypeScript Spec Compliance Tests (Task D)", cmd: "node", args: [path.join(__dirname, "../.test-dist/tests/spec_compliance.test.js")] }
 ];
 
 async function runTest(test) {

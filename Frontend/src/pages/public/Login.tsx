@@ -6,6 +6,16 @@ import { Logo } from '../../components/common/Logo';
 import { ArrowLeft, Eye, EyeOff, Loader2, AlertCircle, ChevronDown, UserCheck, X } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 
+const DEV_DEMO_CREDENTIALS: Partial<Record<keyof typeof MOCK_USERS, { username: string; password: string }>> =
+  import.meta.env.DEV
+    ? {
+        qc: { username: 'inspector', password: 'Insp@12345' },
+        supervisor: { username: 'supervisor', password: 'Super@12345' },
+        supplier: { username: 'tata_qa', password: 'Tata@12345' },
+        admin: { username: 'admin', password: 'Admin@12345' },
+      }
+    : {};
+
 export const Login: React.FC = () => {
   useDocumentTitle('Sign in | Maruti FabriScan');
 
@@ -13,8 +23,8 @@ export const Login: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [id, setId] = useState(import.meta.env.DEV ? 'usr-001' : '');
-  const [password, setPassword] = useState(import.meta.env.DEV ? 'password' : '');
+  const [id, setId] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -97,9 +107,10 @@ export const Login: React.FC = () => {
 
   const handleUseDemo = (demoKey: keyof typeof MOCK_USERS) => {
     const demo = MOCK_USERS[demoKey];
-    if (demo) {
-      setId(demo.userId);
-      setPassword('password');
+    const credentials = DEV_DEMO_CREDENTIALS[demoKey];
+    if (demo && credentials) {
+      setId(credentials.username);
+      setPassword(credentials.password);
       setError(null);
       setShowDemoPopover(false);
     }
@@ -316,7 +327,7 @@ export const Login: React.FC = () => {
                             {demoUser.roleTitle}
                           </span>
                           <span className="block font-mono text-[0.625rem] text-[#64748B]">
-                            {demoUser.userId}
+                            {DEV_DEMO_CREDENTIALS[key as keyof typeof DEV_DEMO_CREDENTIALS]?.username ?? demoUser.userId}
                           </span>
                         </div>
                         <button

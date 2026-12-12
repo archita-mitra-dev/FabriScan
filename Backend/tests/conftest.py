@@ -17,7 +17,7 @@ from app.models.calibration import CalibrationConfig
 from app.database.session import get_db
 from app.main import app
 from app.core.security import hash_password, create_access_token
-from app.core.constants import UserRole, BatchStatus
+from app.core.constants import UserRole, BatchStatus, LineStatus
 from app.utils.timestamps import now_utc
 from app.actuator.state_machine import actuator_coordinator
 from app.actuator.mock_gateway import MockActuatorGateway
@@ -80,7 +80,12 @@ async def seed_data(db_session: AsyncSession):
         line_id="LINE_04",
         plant_code="MANESAR_PLANT_1",
         station_name="PRESS_SHOP_STATION_04",
-        is_active=True
+        is_active=True,
+        # Inspection workflow tests start after a simulated safety-controller
+        # heartbeat. Dedicated interlock tests reset this to unconfirmed.
+        runtime_status=LineStatus.RUNNING.value,
+        safety_reason="TEST_FIXTURE_HEARTBEAT",
+        safety_updated_at=now_utc(),
     )
     db_session.add(line)
 

@@ -27,6 +27,53 @@ else:
 
 async_engine = create_async_engine(settings.DATABASE_URL, **engine_kwargs)
 
+
+def reconcile_rejection_decision(sync_conn) -> None:
+    """Upgrade the prior decision-as-actuated field without losing verdicts."""
+    from sqlalchemy import inspect
+    inspector = inspect(sync_conn)
+    if "inspection_logs" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("inspection_logs")}
+    if "rejection_decision" not in columns:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE inspection_logs ADD COLUMN rejection_decision BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+        if "rejection_actuated" in columns:
+            sync_conn.exec_driver_sql(
+                "UPDATE inspection_logs SET rejection_decision = rejection_actuated"
+            )
+            sync_conn.exec_driver_sql(
+                "UPDATE inspection_logs SET rejection_actuated = FALSE"
+            )
+    sync_conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS ix_inspection_logs_rejection_decision "
+        "ON inspection_logs (rejection_decision)"
+    )
+
+
+def reconcile_line_safety(sync_conn) -> None:
+    """Add fail-safe line heartbeat fields to databases bootstrapped before 005."""
+    from sqlalchemy import inspect
+    inspector = inspect(sync_conn)
+    if "plant_lines" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("plant_lines")}
+    if "runtime_status" not in columns:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE plant_lines ADD COLUMN runtime_status VARCHAR(32) "
+            "NOT NULL DEFAULT 'LINE_INTERRUPT_WARNING'"
+        )
+    if "safety_reason" not in columns:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE plant_lines ADD COLUMN safety_reason VARCHAR(64) "
+            "NOT NULL DEFAULT 'STARTUP_UNCONFIRMED'"
+        )
+    if "safety_updated_at" not in columns:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE plant_lines ADD COLUMN safety_updated_at TIMESTAMP WITH TIME ZONE"
+        )
+
 AsyncSessionLocal = async_sessionmaker(
     bind=async_engine,
     class_=AsyncSession,
@@ -53,6 +100,9 @@ async def init_db(engine=async_engine) -> None:
     """Initializes tables and configures TimescaleDB hypertable if running on PostgreSQL."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+        await conn.run_sync(reconcile_rejection_decision)
+        await conn.run_sync(reconcile_line_safety)
 
         # Attempt to create TimescaleDB hypertable on PostgreSQL
         if "postgresql" in str(engine.url):

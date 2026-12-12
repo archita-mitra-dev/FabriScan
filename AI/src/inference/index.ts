@@ -121,7 +121,16 @@ export class DirectInferenceDriver implements IInferenceDriver {
       }
 
       if (typeof window !== "undefined" && ort.env && ort.env.wasm) {
-        ort.env.wasm.wasmPaths = "/wasm/";
+        // Vite emits these package assets alongside the frontend build. This
+        // avoids ONNX Runtime's default CDN fallback in air-gapped installs.
+        const [{ default: wasmModuleUrl }, { default: wasmBinaryUrl }] = await Promise.all([
+          import("onnxruntime-web/ort-wasm-simd-threaded.jsep.mjs?url"),
+          import("onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm?url"),
+        ]);
+        ort.env.wasm.wasmPaths = {
+          mjs: wasmModuleUrl,
+          wasm: wasmBinaryUrl,
+        };
       }
 
       const sessionOptions: ort.InferenceSession.SessionOptions = {

@@ -11,11 +11,13 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
+from app.models.plant_line import PlantLine
 from app.actuator.state_machine import actuator_coordinator
 from app.services.model_service import ModelService
 from app.services.audit_service import AuditService
 from app.core.constants import LineStatus, AuditEventType
-from app.core.security import require_supervisor, AuthenticatedUser
+from app.core.security import require_inspector_or_above, require_supervisor, AuthenticatedUser
+from app.utils.timestamps import now_utc
 
 router = APIRouter(prefix="/system", tags=["System & Industrial Interlocks"])
 
@@ -46,24 +48,39 @@ async def get_system_status() -> Dict[str, Any]:
 )
 async def update_line_state(
     payload: LineStateUpdate,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthenticatedUser = Depends(require_inspector_or_above),
 ):
-    audit_service = AuditService(db)
-    await audit_service.record_audit_event(
-        event_type=AuditEventType.LINE_STATE_CHANGED.value,
-        action="UPDATE_LINE_STATE",
-        resource_type="plant_line",
-        resource_id=payload.line_id,
-        payload={
-            "line_id": payload.line_id,
-            "status": payload.status.value,
-            "reason": payload.reason
-        }
-    )
+    line = await db.get(PlantLine, payload.line_id)
+    if line is None:
+        raise HTTPException(status_code=404, detail={"code": "LINE_NOT_FOUND", "message": "Unknown production line"})
+
+    previous_state = (line.runtime_status, line.safety_reason)
+    line.runtime_status = payload.status.value
+    line.safety_reason = payload.reason[:64]
+    line.safety_updated_at = now_utc()
+    await db.flush()
+
+    # Heartbeats refresh the safety lease but only state transitions create audit rows.
+    if previous_state != (line.runtime_status, line.safety_reason):
+        audit_service = AuditService(db)
+        await audit_service.record_audit_event(
+            event_type=AuditEventType.LINE_STATE_CHANGED.value,
+            action="UPDATE_LINE_STATE",
+            resource_type="plant_line",
+            resource_id=payload.line_id,
+            payload={
+                "line_id": payload.line_id,
+                "status": payload.status.value,
+                "reason": payload.reason,
+                "reported_by": current_user.username,
+            }
+        )
     return {
         "line_id": payload.line_id,
         "status": payload.status.value,
-        "acknowledged": True
+        "acknowledged": True,
+        "safety_updated_at": line.safety_updated_at.isoformat(),
     }
 
 

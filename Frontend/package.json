@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build --configLoader runner",
     "preview": "vite preview",
+    "test:offline-reports": "node scripts/test-report-exports.mjs",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

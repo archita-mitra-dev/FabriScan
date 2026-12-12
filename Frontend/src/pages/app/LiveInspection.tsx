@@ -13,10 +13,14 @@ import { inspectCameraFrame, initializeAIInference } from '../../services/aiInfe
 import { batchService, BatchConfig } from '../../services/batchService';
 import {
   InspectionRecord,
+  enqueueInspectionArchive,
+  completeInspectionArchive,
+  markInspectionNotSubmitted,
   queryInspections,
   recordInspection,
 } from '../../services/inspectionStore';
-import { downloadBatchEvidencePdf, recordInspectionWithBackend, updateLineState } from '../../services/apiClient';
+import { downloadBatchEvidencePdf, getBatchLineId, recordInspectionWithBackend, updateLineState } from '../../services/apiClient';
+import type { BackendInspectionRequest } from '../../services/apiClient';
 import { captureInspectionEvidence } from '../../services/inspectionEvidence';
 import { formatKolkataDateTime, ReportMetadata } from '../../services/reportExport';
 import { Button } from '../../components/ui/button';
@@ -82,6 +86,7 @@ export const LiveInspection: React.FC = () => {
   const [criticalAlarmEnabled, setCriticalAlarmEnabled] = useState(false);
   const [lineSafetyWarning, setLineSafetyWarning] = useState<string | null>(null);
   const [lineSafetyError, setLineSafetyError] = useState<string | null>(null);
+  const [activeLineId, setActiveLineId] = useState<string | null>(null);
   const lineSafetyRequestId = useRef(0);
   const lineSafetyQueue = useRef<Promise<void>>(Promise.resolve());
 
@@ -145,13 +150,35 @@ export const LiveInspection: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    let active = true;
+    setActiveLineId(null);
+    setLineSafetyError('Resolving the selected batch line from the backend.');
+    void getBatchLineId(activeBatch.batchId).then((lineId) => {
+      if (!active) return;
+      setActiveLineId(lineId);
+      setLineSafetyError(null);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setLineSafetyError(error instanceof Error
+        ? `Selected batch is not registered to a production line: ${error.message}`
+        : 'Selected batch line could not be resolved.');
+    });
+    return () => { active = false; };
+  }, [activeBatch.batchId]);
+
   const handleLineSafetyChange = useCallback((reason: string | null) => {
     const requestId = ++lineSafetyRequestId.current;
     if (reason) setLineSafetyWarning(reason);
 
+    if (!activeLineId) {
+      setLineSafetyError('The selected batch is not linked to a commissioned production line.');
+      return;
+    }
+
     lineSafetyQueue.current = lineSafetyQueue.current.then(async () => {
       await updateLineState({
-        line_id: 'LINE_04',
+        line_id: activeLineId,
         status: reason ? 'LINE_INTERRUPT_WARNING' : 'RUNNING',
         reason: reason || 'CAMERA_RECOVERED',
       });
@@ -161,12 +188,50 @@ export const LiveInspection: React.FC = () => {
     }).catch((error: unknown) => {
       if (requestId !== lineSafetyRequestId.current) return;
       setLineSafetyError(error instanceof Error ? error.message : 'Unable to record the line safety state.');
-      if (!reason) setLineSafetyWarning((current) => current || 'LINE_STATE_UNCONFIRMED');
     });
-  }, []);
+  }, [activeLineId]);
+
+  // The backend holds a short safety lease. Keep it fresh while this page is open;
+  // if the page or network disappears, production inspection requests fail closed.
+  useEffect(() => {
+    let active = true;
+    let sending = false;
+    const reason = lineSafetyWarning || (cameraStatus === 'READY' ? null : 'CAMERA_DISCONNECTED');
+    const sendHeartbeat = async () => {
+      if (!activeLineId) return;
+      if (sending) return;
+      sending = true;
+      const heartbeat = lineSafetyQueue.current.then(async () => {
+        if (!active) return;
+        await updateLineState({
+          line_id: activeLineId,
+          status: reason ? 'LINE_INTERRUPT_WARNING' : 'RUNNING',
+          reason: reason || 'CAMERA_HEALTHY',
+        });
+        if (active) setLineSafetyError(null);
+      }).catch((error: unknown) => {
+        if (active) {
+          setLineSafetyError(error instanceof Error ? error.message : 'Line safety heartbeat failed.');
+        }
+      });
+      lineSafetyQueue.current = heartbeat;
+      try {
+        await heartbeat;
+      } finally {
+        sending = false;
+      }
+    };
+
+    void sendHeartbeat();
+    const timer = window.setInterval(() => void sendHeartbeat(), 1000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [activeLineId, cameraStatus, lineSafetyWarning]);
 
   const handleInspectFrame = async (frame: { data: Uint8ClampedArray; width: number; height: number }) => {
-    if (lineSafetyWarning || cameraStatus !== 'READY') {
+    if (lineSafetyWarning || lineSafetyError || cameraStatus !== 'READY') {
       setInspectionNotice({
         kind: 'warning',
         message: 'Inspection is blocked until the camera is connected and operating at or above 15 FPS.',
@@ -239,14 +304,23 @@ export const LiveInspection: React.FC = () => {
         )
         : !noTargetDefect;
 
+      const recordNotes = `Model ${result.metadata?.modelVersion || 'unknown'}; ${result.processingTimeMs.toFixed(1)} ms`;
+      const savedRecord = await recordInspection({
+        ...localRecord,
+        notes: recordNotes,
+        syncStatus: noTargetDefect || !shouldSubmitToBackend ? 'not_submitted' : undefined,
+      });
+      setSelectedRecordOverride(savedRecord);
+
       if (noTargetDefect) {
-        backendSkipReason = 'no confirmed defect result was available';
+        backendSkipReason = 'the model produced no confirmed defect classes';
       } else if (!shouldSubmitToBackend) {
         backendSkipReason = 'the rejection confirmation was declined';
       } else {
+        let archiveQueued = false;
         try {
           const evidence = captureInspectionEvidence(frame, result.defects);
-          const backendResult = await recordInspectionWithBackend({
+          const payload: BackendInspectionRequest = {
             inspection_id: inspectionId,
             batch_id: activeBatch.batchId,
             station_id: localRecord.stationId,
@@ -266,21 +340,23 @@ export const LiveInspection: React.FC = () => {
                 bbox_normalized: [bbox.x, bbox.y, bbox.width, bbox.height],
               };
             }),
-          });
+          };
+          await enqueueInspectionArchive(inspectionId, payload);
+          archiveQueued = true;
+          const backendResult = await recordInspectionWithBackend(payload);
           backendAuditId = backendResult.audit_uuid;
+          await completeInspectionArchive(inspectionId, backendAuditId);
+          setSelectedRecordOverride({ ...savedRecord, syncStatus: 'synced', backendAuditId });
         } catch (error: unknown) {
           backendError = error instanceof Error ? error.message : 'Backend inspection recording failed.';
+          if (!archiveQueued) {
+            backendSkipReason = 'the evidence could not be safely queued for synchronization';
+            await markInspectionNotSubmitted(inspectionId);
+            setSelectedRecordOverride({ ...savedRecord, syncStatus: 'not_submitted' });
+          }
         }
       }
-
-      const backendRecordNote = backendAuditId
-        ? `backend audit ${backendAuditId}`
-        : backendSkipReason
-          ? `backend submission skipped: ${backendSkipReason}`
-          : `backend sync failed: ${backendError}`;
-      const recordNotes = `Model ${result.metadata?.modelVersion || 'unknown'}; ${result.processingTimeMs.toFixed(1)} ms; ${backendRecordNote}`;
-      const savedRecord = await recordInspection({ ...localRecord, notes: recordNotes });
-      setSelectedRecordOverride(savedRecord);
+      if (backendSkipReason) await markInspectionNotSubmitted(inspectionId);
 
       if (noTargetDefect) {
         setInspectionNotice({
@@ -292,7 +368,9 @@ export const LiveInspection: React.FC = () => {
       } else if (backendError) {
         setInspectionNotice({
           kind: 'warning',
-          message: `Inspection saved locally; backend did not record it: ${backendError}`,
+          message: backendSkipReason
+            ? `Inspection saved locally, but archive sync was not queued: ${backendError}`
+            : `Inspection saved locally. Backend archive is pending synchronization: ${backendError}`,
         });
       } else if (backendSkipReason) {
         setInspectionNotice({
@@ -302,7 +380,7 @@ export const LiveInspection: React.FC = () => {
       } else {
         setInspectionNotice({
           kind: 'success',
-          message: `Inspection ${serial} recorded by AI and backend (audit ${backendAuditId}).`,
+          message: `Inspection ${serial} recorded locally and mirrored to backend (audit ${backendAuditId}). Physical rejection is not confirmed by the mock or WebSocket gateway.`,
         });
       }
     } catch (error: unknown) {
@@ -457,11 +535,13 @@ export const LiveInspection: React.FC = () => {
         </div>
       )}
 
-      {lineSafetyWarning && (
+      {(lineSafetyWarning || lineSafetyError) && (
         <div role="alert" aria-live="assertive" className="rounded border-2 border-[#991B1B] bg-[#DC2626] px-4 py-3 font-bold text-white">
           <div>LINE INTERRUPT WARNING — inspection cannot be trusted</div>
           <div className="text-xs font-medium">
-            {lineSafetyWarning === 'FPS_BELOW_15'
+            {lineSafetyError
+              ? 'The backend safety lease is unavailable; production inspection remains blocked.'
+              : lineSafetyWarning === 'FPS_BELOW_15'
               ? 'Camera frame rate has fallen below 15 FPS.'
               : lineSafetyWarning === 'CAMERA_DISCONNECTED'
                 ? 'Camera disconnected; uninspected parts may pass.'
@@ -503,7 +583,7 @@ export const LiveInspection: React.FC = () => {
               inspection={activeRecord}
               onInspectFrame={handleInspectFrame}
               onSafetyChange={handleLineSafetyChange}
-              safetyInterlocked={lineSafetyWarning !== null}
+              safetyInterlocked={lineSafetyWarning !== null || lineSafetyError !== null}
               isInspecting={isInspecting}
             />
           </div>

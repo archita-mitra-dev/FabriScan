@@ -248,10 +248,10 @@ During application startup (`lifespan`), the system automatically ensures defaul
 
 | Username | Role | Default Password | Permissions & Scope |
 | :--- | :--- | :--- | :--- |
-| `admin` | `SYSTEM_ADMINISTRATOR` | `Admin@1234` | Full system access, user administration, configuration |
-| `supervisor` | `PLANT_QA_SUPERVISOR` | `Super@1234` | Threshold overrides, calibration modification, batch closure |
-| `inspector` | `LINE_QC_INSPECTOR` | `Inspect@1234` | Inspection submission, live monitoring, panel acknowledgement |
-| `tata_qa` | `SUPPLIER_QA` | `Supplier@1234` | Supplier-specific NCR reports and debit note reviews |
+| `admin` | `SYSTEM_ADMINISTRATOR` | `Admin@12345` | Full system access, user administration, configuration |
+| `supervisor` | `PLANT_QA_SUPERVISOR` | `Super@12345` | Threshold overrides, calibration modification, batch closure |
+| `inspector` | `LINE_QC_INSPECTOR` | `Insp@12345` | Inspection submission, live monitoring, panel acknowledgement |
+| `tata_qa` | `SUPPLIER_QA` | `Tata@12345` | Supplier-specific NCR reports and debit note reviews |
 
 In `APP_ENV=development`, startup also creates the inspection demo references when absent: `LINE_04`, `TATA_STEEL_BOKARO`, active batch `BATCH-2026-10-A`, and a baseline `CAM-01` calibration. The baseline is for development demonstration only and must be replaced by a measured calibration before production use. These records are never seeded in other environments.
 

@@ -171,6 +171,7 @@ export const Calibration: React.FC = () => {
         </Button>
       </section>
 
+      {canEdit && (
       <form onSubmit={handleSubmit} className="space-y-4 rounded border border-[#D9DEE5] bg-white p-5">
         <h2 className="font-bold text-[#0F172A]">Save measured calibration</h2>
         <p className="text-sm text-[#475569]">
@@ -242,6 +243,7 @@ export const Calibration: React.FC = () => {
           {saving ? 'Saving calibration…' : 'Save measured calibration'}
         </Button>
       </form>
+      )}
 
       {history.length > 0 && (
         <section className="rounded border border-[#D9DEE5] bg-white p-5">
