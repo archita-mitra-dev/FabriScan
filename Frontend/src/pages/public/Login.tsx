@@ -6,8 +6,10 @@ import { Logo } from '../../components/common/Logo';
 import { ArrowLeft, Eye, EyeOff, Loader2, AlertCircle, ChevronDown, UserCheck, X } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 
-const DEV_DEMO_CREDENTIALS: Partial<Record<keyof typeof MOCK_USERS, { username: string; password: string }>> =
-  import.meta.env.DEV
+const DEMO_LOGIN_ENABLED = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_ACCOUNTS === 'true';
+
+const DEMO_CREDENTIALS: Partial<Record<keyof typeof MOCK_USERS, { username: string; password: string }>> =
+  DEMO_LOGIN_ENABLED
     ? {
         qc: { username: 'inspector', password: 'Insp@12345' },
         supervisor: { username: 'supervisor', password: 'Super@12345' },
@@ -107,7 +109,7 @@ export const Login: React.FC = () => {
 
   const handleUseDemo = (demoKey: keyof typeof MOCK_USERS) => {
     const demo = MOCK_USERS[demoKey];
-    const credentials = DEV_DEMO_CREDENTIALS[demoKey];
+    const credentials = DEMO_CREDENTIALS[demoKey];
     if (demo && credentials) {
       setId(credentials.username);
       setPassword(credentials.password);
@@ -270,14 +272,14 @@ export const Login: React.FC = () => {
             </div>
           </form>
 
-          {!import.meta.env.DEV && (
+          {!DEMO_LOGIN_ENABLED && (
             <p className="mt-3 text-center text-[0.6875rem] text-[#64748B]">
               Sign in with the username and password provisioned in the backend. Local demo accounts do not work in production.
             </p>
           )}
 
           {/* Demo Accounts Popover / Floating Overlay (anchored to button, does not push layout) */}
-          {import.meta.env.DEV && (
+          {DEMO_LOGIN_ENABLED && (
             <div className="relative mt-3 w-full border-t border-[#E2E8F0] pt-2">
               <button
                 ref={demoButtonRef}
@@ -327,7 +329,7 @@ export const Login: React.FC = () => {
                             {demoUser.roleTitle}
                           </span>
                           <span className="block font-mono text-[0.625rem] text-[#64748B]">
-                            {DEV_DEMO_CREDENTIALS[key as keyof typeof DEV_DEMO_CREDENTIALS]?.username ?? demoUser.userId}
+                            {DEMO_CREDENTIALS[key as keyof typeof DEMO_CREDENTIALS]?.username ?? demoUser.userId}
                           </span>
                         </div>
                         <button

@@ -14,16 +14,20 @@ async def check_database_health(session: AsyncSession) -> Dict[str, Any]:
         scalar = result.scalar()
         is_healthy = scalar == 1
 
-        # Check TimescaleDB hypertable if on PostgreSQL
+        # TimescaleDB is optional; Render's managed PostgreSQL does not expose
+        # its catalog. Check the standard extension catalog before querying it.
         timescale_active = False
-        try:
-            ts_check = await session.execute(text(
-                "SELECT count(*) FROM _timescaledb_catalog.hypertable WHERE table_name = 'inspection_logs';"
+        bind = session.get_bind()
+        if bind.dialect.name == "postgresql":
+            extension = await session.execute(text(
+                "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')"
             ))
-            count = ts_check.scalar()
-            timescale_active = count is not None and count > 0
-        except Exception:
-            timescale_active = False
+            if extension.scalar():
+                hypertable = await session.execute(text(
+                    "SELECT EXISTS (SELECT 1 FROM _timescaledb_catalog.hypertable "
+                    "WHERE table_name = 'inspection_logs')"
+                ))
+                timescale_active = bool(hypertable.scalar())
 
         return {
             "status": "healthy" if is_healthy else "unhealthy",

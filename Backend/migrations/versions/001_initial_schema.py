@@ -99,14 +99,8 @@ def upgrade() -> None:
     op.create_index("ix_inspection_logs_severity_timestamp", "inspection_logs", ["overall_severity", "timestamp"])
     op.create_index("ix_inspection_logs_rejection_actuated", "inspection_logs", ["rejection_actuated"])
 
-    # Convert to TimescaleDB hypertable if running on TimescaleDB
-    conn = op.get_bind()
-    if conn.dialect.name == "postgresql":
-        try:
-            op.execute("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;")
-            op.execute("SELECT create_hypertable('inspection_logs', 'timestamp', if_not_exists => TRUE);")
-        except Exception:
-            pass
+    # Plain PostgreSQL is the supported baseline; TimescaleDB is optional and
+    # must be provisioned separately on hosts that offer the extension.
 
     # 6. inspection_defects
     op.create_table(

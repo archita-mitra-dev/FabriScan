@@ -5,7 +5,7 @@ Utilizes Pydantic Settings v2.
 import json
 from typing import Annotated, List, Union
 from pathlib import Path
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -30,14 +30,18 @@ class Settings(BaseSettings):
     APP_HOST: str = Field(default="0.0.0.0")
     APP_PORT: int = Field(default=8000)
     API_V1_PREFIX: str = Field(default="/api/v1")
+    ENABLE_DEMO_ACCOUNTS: bool = Field(
+        default=False,
+        description="Seed demo logins outside development; enable only for public demos"
+    )
 
     # Database
     DATABASE_URL: str = Field(
-        default="sqlite+aiosqlite:///./fabriscan.db",
+        default="postgresql+asyncpg://postgres:postgres@localhost:5432/fabriscan",
         description="Async SQLAlchemy database connection URI"
     )
     DATABASE_SYNC_URL: str = Field(
-        default="sqlite:///./fabriscan.db",
+        default="",
         description="Synchronous database connection URI for migrations"
     )
     DB_POOL_SIZE: int = Field(default=20)
@@ -76,6 +80,31 @@ class Settings(BaseSettings):
 
     # Logging
     LOG_LEVEL: str = Field(default="INFO")
+
+    @model_validator(mode="after")
+    def normalize_database_urls(self):
+        """Accept Render's postgres:// URL and derive the sync Alembic URL."""
+        async_url = self.DATABASE_URL.strip()
+        if async_url.startswith("postgres://"):
+            async_url = "postgresql+asyncpg://" + async_url[len("postgres://"):]
+        elif async_url.startswith("postgresql://"):
+            async_url = "postgresql+asyncpg://" + async_url[len("postgresql://"):]
+        self.DATABASE_URL = async_url
+
+        sync_url = self.DATABASE_SYNC_URL.strip()
+        if not sync_url:
+            if async_url.startswith("postgresql+asyncpg://"):
+                sync_url = "postgresql+psycopg://" + async_url[len("postgresql+asyncpg://"):]
+            elif async_url.startswith("sqlite+aiosqlite:"):
+                sync_url = async_url.replace("sqlite+aiosqlite:", "sqlite:", 1)
+            else:
+                sync_url = async_url
+        elif sync_url.startswith("postgres://"):
+            sync_url = "postgresql+psycopg://" + sync_url[len("postgres://"):]
+        elif sync_url.startswith("postgresql://"):
+            sync_url = "postgresql+psycopg://" + sync_url[len("postgresql://"):]
+        self.DATABASE_SYNC_URL = sync_url
+        return self
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

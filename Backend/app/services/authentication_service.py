@@ -92,12 +92,9 @@ class AuthenticationService:
         return created
 
     async def seed_default_users(self) -> None:
-        """Seeds default operational persona users if database is empty."""
-        if settings.APP_ENV != "development":
-            logger.info("Default demo accounts are disabled outside development.")
-            return
-        users_count, _ = await self.repo.list_users(limit=1)
-        if users_count:
+        """Seed demo personas in development or when explicitly enabled."""
+        if settings.APP_ENV != "development" and not settings.ENABLE_DEMO_ACCOUNTS:
+            logger.info("Default demo accounts are disabled.")
             return
 
         defaults = [
@@ -108,6 +105,10 @@ class AuthenticationService:
         ]
 
         for username, email, pwd, name, role, supp in defaults:
+            # Preserve any existing account (including an operator-changed
+            # password) while filling in demo users missing from a persistent DB.
+            if await self.repo.get_by_username(username) or await self.repo.get_by_email(email):
+                continue
             user = User(
                 username=username,
                 email=email,
@@ -119,4 +120,4 @@ class AuthenticationService:
                 created_at=now_utc()
             )
             await self.repo.create(user)
-        logger.info("Default operational personas seeded into database")
+        logger.info("Demo personas verified in database")

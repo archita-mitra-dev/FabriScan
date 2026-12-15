@@ -3,10 +3,8 @@ Uses SQLAlchemy 2.0 async engine with connection pooling and health checking.
 """
 
 from typing import AsyncGenerator
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from app.core.config import settings
-from app.core.logging import logger
 from app.models.base import Base
 
 # Engine configuration parameters
@@ -104,15 +102,5 @@ async def init_db(engine=async_engine) -> None:
         await conn.run_sync(reconcile_rejection_decision)
         await conn.run_sync(reconcile_line_safety)
 
-        # Attempt to create TimescaleDB hypertable on PostgreSQL
-        if "postgresql" in str(engine.url):
-            try:
-                # Enable TimescaleDB extension if permitted
-                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;"))
-                # Convert inspection_logs into hypertable
-                await conn.execute(text(
-                    "SELECT create_hypertable('inspection_logs', 'timestamp', if_not_exists => TRUE);"
-                ))
-                logger.info("TimescaleDB hypertable 'inspection_logs' initialized successfully")
-            except Exception as e:
-                logger.warning("TimescaleDB extension or hypertable setup notice: %s", e)
+        # PostgreSQL is supported without TimescaleDB (as on Render's managed
+        # Postgres). TimescaleDB provisioning is an optional infrastructure step.
