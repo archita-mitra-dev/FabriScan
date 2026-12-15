@@ -5,6 +5,7 @@ Utilizes Pydantic Settings v2.
 import json
 from typing import Annotated, List, Union
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -83,13 +84,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def normalize_database_urls(self):
-        """Accept Render's postgres:// URL and derive the sync Alembic URL."""
+        """Normalize hosted PostgreSQL URLs for asyncpg and Alembic drivers."""
         async_url = self.DATABASE_URL.strip()
         if async_url.startswith("postgres://"):
             async_url = "postgresql+asyncpg://" + async_url[len("postgres://"):]
         elif async_url.startswith("postgresql://"):
             async_url = "postgresql+asyncpg://" + async_url[len("postgresql://"):]
-        self.DATABASE_URL = async_url
 
         sync_url = self.DATABASE_SYNC_URL.strip()
         if not sync_url:
@@ -103,6 +103,23 @@ class Settings(BaseSettings):
             sync_url = "postgresql+psycopg://" + sync_url[len("postgres://"):]
         elif sync_url.startswith("postgresql://"):
             sync_url = "postgresql+psycopg://" + sync_url[len("postgresql://"):]
+
+        # Neon supplies libpq-style sslmode=require URLs. SQLAlchemy's asyncpg
+        # dialect passes URL query keys as asyncpg keyword arguments, where the
+        # corresponding parameter is named ssl. channel_binding is a libpq
+        # option too; asyncpg does not implement it as a connection keyword.
+        if async_url.startswith("postgresql+asyncpg://"):
+            parsed = urlsplit(async_url)
+            query = []
+            for key, value in parse_qsl(parsed.query, keep_blank_values=True):
+                if key == "sslmode":
+                    key = "ssl"
+                elif key == "channel_binding":
+                    continue
+                query.append((key, value))
+            async_url = urlunsplit(parsed._replace(query=urlencode(query)))
+
+        self.DATABASE_URL = async_url
         self.DATABASE_SYNC_URL = sync_url
         return self
 
