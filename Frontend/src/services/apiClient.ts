@@ -63,6 +63,19 @@ export type BackendBatchIdentity = {
   line_id: string;
 };
 
+export type CreateBackendBatchRequest = {
+  batch_id: string;
+  line_id: string;
+  supplier_code: string;
+  material_grade: string;
+};
+
+export type BackendBatch = BackendBatchIdentity & {
+  supplier_code: string;
+  material_grade: string;
+  status: string;
+};
+
 export type BackendCalibration = {
   calibration_id?: string;
   camera_id: string;
@@ -327,6 +340,13 @@ export async function updateLineState(payload: BackendLineState): Promise<void> 
 export async function getBatchLineId(batchId: string): Promise<string> {
   const batch = await apiRequest<BackendBatchIdentity>(`/batches/${encodeURIComponent(batchId)}`);
   return batch.line_id;
+}
+
+export async function createBackendBatch(payload: CreateBackendBatchRequest): Promise<BackendBatch> {
+  return apiRequest<BackendBatch>('/batches', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function recordInspectionWithBackend(

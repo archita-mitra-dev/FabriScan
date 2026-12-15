@@ -4,6 +4,7 @@ import { queryInspections } from '@/services/inspectionStore';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { PlayCircle, Barcode, CheckCircle2 } from 'lucide-react';
+import { createBackendBatch, getStoredAccessToken } from '@/services/apiClient';
 
 interface StartBatchDialogProps {
   onBatchStarted?: (config: BatchConfig, startingSerial: string) => void;
@@ -22,6 +23,8 @@ export const StartBatchDialog: React.FC<StartBatchDialogProps> = ({
   const [station, setStation] = useState(currentConfig.station);
   const [manualSerial, setManualSerial] = useState('');
   const [suggestedSerial, setSuggestedSerial] = useState('MF-2026-10-00100');
+  const [isStarting, setIsStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
 
   // Compute next auto-increment serial from store
   useEffect(() => {
@@ -53,19 +56,52 @@ export const StartBatchDialog: React.FC<StartBatchDialogProps> = ({
     computeNextSerial();
   }, [open, batchId, manualSerial]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const updated = batchService.setBatch({
-      batchId: batchId.trim() || 'BATCH-DEFAULT',
-      partType,
-      station,
-    });
+    if (isStarting) return;
 
-    const serialToUse = manualSerial.trim() || suggestedSerial;
-    if (onBatchStarted) {
-      onBatchStarted(updated, serialToUse);
+    const cleanBatchId = batchId.trim();
+    if (!cleanBatchId) {
+      setStartError('Enter a batch identifier.');
+      return;
     }
-    setOpen(false);
+
+    if (!getStoredAccessToken()) {
+      setStartError('Sign out and sign in with your backend station account before creating a production batch.');
+      return;
+    }
+
+    setIsStarting(true);
+    setStartError(null);
+    try {
+      await createBackendBatch({
+        batch_id: cleanBatchId,
+        line_id: 'LINE_04',
+        supplier_code: 'TATA_STEEL_BOKARO',
+        material_grade: 'EDD_HIGH_TENSILE',
+      });
+
+      const updated = batchService.setBatch({
+        batchId: cleanBatchId,
+        partType,
+        station,
+      });
+
+      const serialToUse = manualSerial.trim() || suggestedSerial;
+      if (onBatchStarted) {
+        onBatchStarted(updated, serialToUse);
+      }
+      setOpen(false);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Could not create the batch in the backend.';
+      setStartError(
+        message.toLowerCase().includes('already exists')
+          ? `Batch "${cleanBatchId}" already exists. Enter a new batch ID, or select the existing batch from the production batch list.`
+          : `Batch was not started: ${message}`,
+      );
+    } finally {
+      setIsStarting(false);
+    }
   };
 
   return (
@@ -89,7 +125,7 @@ export const StartBatchDialog: React.FC<StartBatchDialogProps> = ({
           </DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-2 text-xs">
+        <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4 py-2 text-xs">
           {/* Batch ID */}
           <div>
             <label className="block text-xs font-semibold text-[#0F172A] mb-1">
@@ -168,6 +204,15 @@ export const StartBatchDialog: React.FC<StartBatchDialogProps> = ({
             </p>
           </div>
 
+          <p className="text-[11px] text-[#64748B]">
+            Starting this batch will register it with the production backend before activating it here.
+          </p>
+          {startError && (
+            <div role="alert" className="rounded border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs text-[#B91C1C]">
+              {startError}
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-3 border-t border-[#D9DEE5]">
             <Button
               type="button"
@@ -177,9 +222,9 @@ export const StartBatchDialog: React.FC<StartBatchDialogProps> = ({
             >
               Cancel
             </Button>
-            <Button type="submit" variant="default" size="sm" className="gap-1.5">
+            <Button type="submit" variant="default" size="sm" className="gap-1.5" disabled={isStarting}>
               <CheckCircle2 size={14} />
-              <span>Confirm &amp; Activate Batch</span>
+              <span>{isStarting ? 'Registering batch…' : 'Confirm &amp; Activate Batch'}</span>
             </Button>
           </div>
         </form>
