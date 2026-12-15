@@ -6,20 +6,14 @@ import { Logo } from '../../components/common/Logo';
 import { ArrowLeft, Eye, EyeOff, Loader2, AlertCircle, ChevronDown, UserCheck, X } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 
-// Demo login is a required deployment workflow. Keep it enabled in production
-// unless a frontend build explicitly opts out; Render's runtime env vars are
-// not necessarily present when a separately built frontend is compiled.
-const DEMO_LOGIN_ENABLED = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_ACCOUNTS !== 'false';
-
-const DEMO_CREDENTIALS: Partial<Record<keyof typeof MOCK_USERS, { username: string; password: string }>> =
-  DEMO_LOGIN_ENABLED
-    ? {
-        qc: { username: 'inspector', password: 'Insp@12345' },
-        supervisor: { username: 'supervisor', password: 'Super@12345' },
-        supplier: { username: 'tata_qa', password: 'Tata@12345' },
-        admin: { username: 'admin', password: 'Admin@12345' },
-      }
-    : {};
+// The deployed product is also the demonstration environment, so the role
+// picker must not depend on a Vite build-time environment variable.
+const DEMO_CREDENTIALS: Record<keyof typeof MOCK_USERS, { username: string; password: string }> = {
+  qc: { username: 'inspector', password: 'Insp@12345' },
+  supervisor: { username: 'supervisor', password: 'Super@12345' },
+  supplier: { username: 'tata_qa', password: 'Tata@12345' },
+  admin: { username: 'admin', password: 'Admin@12345' },
+};
 
 export const Login: React.FC = () => {
   useDocumentTitle('Sign in | Maruti FabriScan');
@@ -275,15 +269,8 @@ export const Login: React.FC = () => {
             </div>
           </form>
 
-          {!DEMO_LOGIN_ENABLED && (
-            <p className="mt-3 text-center text-[0.6875rem] text-[#64748B]">
-              Sign in with the username and password provisioned in the backend. Local demo accounts do not work in production.
-            </p>
-          )}
-
           {/* Demo Accounts Popover / Floating Overlay (anchored to button, does not push layout) */}
-          {DEMO_LOGIN_ENABLED && (
-            <div className="relative mt-3 w-full border-t border-[#E2E8F0] pt-2">
+          <div className="relative mt-3 w-full border-t border-[#E2E8F0] pt-2">
               <button
                 ref={demoButtonRef}
                 type="button"
@@ -347,8 +334,7 @@ export const Login: React.FC = () => {
                   </div>
                 </div>
               )}
-            </div>
-          )}
+          </div>
         </div>
 
         {/* Footer line at bottom of form panel */}

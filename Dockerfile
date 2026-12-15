@@ -4,7 +4,6 @@ WORKDIR /src/Frontend
 COPY Frontend/package*.json ./
 RUN npm ci
 COPY Frontend/ ./
-ENV VITE_ENABLE_DEMO_ACCOUNTS=true
 RUN npm run build
 
 FROM python:3.11-slim-bookworm
