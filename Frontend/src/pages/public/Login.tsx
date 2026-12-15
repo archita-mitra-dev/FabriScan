@@ -6,7 +6,10 @@ import { Logo } from '../../components/common/Logo';
 import { ArrowLeft, Eye, EyeOff, Loader2, AlertCircle, ChevronDown, UserCheck, X } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 
-const DEMO_LOGIN_ENABLED = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_ACCOUNTS === 'true';
+// Demo login is a required deployment workflow. Keep it enabled in production
+// unless a frontend build explicitly opts out; Render's runtime env vars are
+// not necessarily present when a separately built frontend is compiled.
+const DEMO_LOGIN_ENABLED = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_ACCOUNTS !== 'false';
 
 const DEMO_CREDENTIALS: Partial<Record<keyof typeof MOCK_USERS, { username: string; password: string }>> =
   DEMO_LOGIN_ENABLED
