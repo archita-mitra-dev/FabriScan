@@ -21,8 +21,8 @@ from app.services.authentication_service import AuthenticationService
 from app.actuator.state_machine import actuator_coordinator
 
 
-async def seed_development_inspection_data(session: AsyncSession):
-    """Create the documented demo production references only in development."""
+async def seed_demo_inspection_data(session: AsyncSession):
+    """Create the line, supplier, calibration, and batches needed by demo UI."""
     line = await session.get(PlantLine, "LINE_04")
     if line is None:
         session.add(PlantLine(
@@ -42,19 +42,22 @@ async def seed_development_inspection_data(session: AsyncSession):
 
     await session.flush()
 
-    batch = await session.get(BatchRecord, "BATCH-2026-10-A")
-    if batch is None:
-        session.add(BatchRecord(
-            batch_id="BATCH-2026-10-A",
-            line_id="LINE_04",
-            supplier_code="TATA_STEEL_BOKARO",
-            material_grade="EDD_HIGH_TENSILE",
-            status=BatchStatus.ACTIVE.value,
-            start_time=now_utc(),
-            total_inspected=0,
-            total_defects=0,
-            total_rejected=0
-        ))
+    # BATCH-LOCAL-01 is the frontend's out-of-box selected demo batch;
+    # retain the dated batch for local development and existing workflows.
+    for batch_id in ("BATCH-2026-10-A", "BATCH-LOCAL-01"):
+        batch = await session.get(BatchRecord, batch_id)
+        if batch is None:
+            session.add(BatchRecord(
+                batch_id=batch_id,
+                line_id="LINE_04",
+                supplier_code="TATA_STEEL_BOKARO",
+                material_grade="EDD_HIGH_TENSILE",
+                status=BatchStatus.ACTIVE.value,
+                start_time=now_utc(),
+                total_inspected=0,
+                total_defects=0,
+                total_rejected=0
+            ))
 
     calibration = await session.scalar(
         select(CalibrationConfig).where(CalibrationConfig.camera_id == "CAM-01").limit(1)
@@ -104,13 +107,15 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Default user seeding notice: %s", e)
 
-    # 4. Seed matching demo references only in development environments
-    if settings.APP_ENV == "development":
+    # 4. Seed matching demo references in development and explicitly enabled
+    # production demo deployments. The live UI starts with BATCH-LOCAL-01 and
+    # requests calibration for CAM-01, so both must exist server-side.
+    if settings.APP_ENV == "development" or settings.ENABLE_DEMO_ACCOUNTS:
         try:
             async with AsyncSessionLocal() as session:
-                await seed_development_inspection_data(session)
+                await seed_demo_inspection_data(session)
                 await session.commit()
-            logger.info("Development inspection line, supplier, and batch are ready")
+            logger.info("Demo inspection line, supplier, batches, and calibration are ready")
         except Exception:
             logger.exception("Development inspection data initialization failed")
             raise
